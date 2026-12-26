@@ -472,6 +472,7 @@ class MainWindow(QMainWindow):
         self.timeline.effectSelected.connect(self._on_effect_selected)
         self.timeline.effectCreateRequested.connect(self._create_effect_at)
         self.panel_effect.changed.connect(self.on_visual_changed)
+        self.panel_effect.loop_button.toggled.connect(self._effect_preview_toggled)
         self.panel_effect.specSelected.connect(self.timeline.reveal_effect)
         self.panel_effect.createRequested.connect(
             lambda: self._create_effect_at(self.position_ms))
@@ -507,6 +508,12 @@ class MainWindow(QMainWindow):
                 i18n.trf("已选中片段：{name}（无音频）", name=c.label), 3000)
 
     # --------------------------------------------------------- 特效轨
+    def _effect_preview_toggled(self, active: bool) -> None:
+        if active:
+            self.pause()
+        else:
+            self.preview.set_position(self.position_ms)
+
     def _on_effect_selected(self, idx: int) -> None:
         if idx >= 0:
             self.tabs.setCurrentWidget(self.panel_effect)
@@ -572,9 +579,9 @@ class MainWindow(QMainWindow):
             self._push_beats()
         if "size" in fields:
             self.panel_export.refresh()
-        if "effects" in fields:
+        if "effects" in fields or fields.timing_changed or "theme" in fields:
             self.panel_effect.sync()
-        if fields.notes_changed or fields & {"clips", "render"}:
+        if fields.notes_changed or fields & {"clips", "render", "effects", "timemap"}:
             self.panel_export.refresh_estimate()
             self._update_counts()
         if fields.history_changed:
@@ -704,6 +711,7 @@ class MainWindow(QMainWindow):
             self.play()
 
     def play(self) -> None:
+        self.panel_effect.loop_button.setChecked(False)
         if self.media.mix_task is not None or self.media.restoring:
             self.statusBar().showMessage(i18n.tr("正在准备媒体，请稍后播放"), 2000)
             return
@@ -728,6 +736,7 @@ class MainWindow(QMainWindow):
             self._on_play_state(False)
 
     def seek(self, ms: float) -> None:
+        self.panel_effect.loop_button.setChecked(False)
         ms = max(0.0, float(ms))
         raw = ms
         if self.engine.playing:
@@ -1023,6 +1032,8 @@ class MainWindow(QMainWindow):
         # 暂停且位置没变时不要每 16ms 重绘预览、做频谱 FFT（空闲 CPU 大头）
         if playing or pos != self._last_ui_pos:
             self._update_playhead(pos, force=False)
+        if self.panel_effect.loop_button.isChecked():
+            self.preview.set_position(self.panel_effect.preview_position())
         settings_error = self.settings.take_error()
         if settings_error:
             self.statusBar().showMessage(i18n.trf("设置读写失败：{error}", error=settings_error), 15000)
@@ -1963,8 +1974,8 @@ class MainWindow(QMainWindow):
             "  双击空白处新建特效点，默认全屏闪白，强度 1.0。拖菱形移动整组，拖色条移动单条，Alt 临时关闭吸附。\n"
             "  点击色条选中单条特效，拖动各自的右端手柄独立调节时长。\n"
             "  拖动特效轨空白处框选，Ctrl+C 复制，Ctrl+V 粘贴到鼠标处。\n"
-            "  一个特效点可以叠多条特效：全屏闪白 / 判定点扩散 / 画面震动 / 发光脉冲 / 横向扫光，\n"
-            "  每条都能单独调时长、强度、颜色。预览和导出视频里效果一致。\n\n"
+            "  点击「调节参数」设置缓动、淡入淡出和专属参数，时长可选毫秒或拍。\n"
+            "  点击「循环预览」反复查看效果，再次点击返回原播放位置。\n\n"
             "【撤销历史】\n"
             "  右侧「历史」页可跳转到任意一步。工程会保存最近 150 步操作和当前位置。\n\n"
             "【样式包 .rbarstyle】\n"

@@ -151,6 +151,11 @@ def compute_range(project: Project, audio_duration_ms: float = 0.0) -> tuple[flo
     if ex.range_mode == "custom" and ex.t_end > ex.t_start:
         return float(ex.t_start), float(ex.t_end)
     lo, hi = project.chart.bounds()
+    if not audio_duration_ms and ex.range_mode != "notes":
+        for cue in project.effects:
+            for spec in cue.specs:
+                if spec.enabled:
+                    hi = max(hi, cue.t + project.effect_duration(cue, spec))
     lead = float(project.render.approach_s) * 1000.0 + 150.0
     if ex.range_mode == "song":
         end = audio_duration_ms or (hi + ex.padding_ms)

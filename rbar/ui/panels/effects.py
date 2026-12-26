@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QSignalBlocker, QTimer, Signal
+import json
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QElapsedTimer, QEvent, QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton,
-    QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 from ...doc import Doc
 from ...i18n import tr, trf
 from ...model import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EffectCue, EffectSpec
+from ...storage import write_json
 from ..widgets import ColorButton, _scroll, _row, _clear_layout
+from .effect_controls import EffectControls
 
 
 class EffectPanel(QWidget):
@@ -32,6 +38,8 @@ class EffectPanel(QWidget):
         self._pend_label = "编辑特效"
         self._spec_sig: tuple = ()
         self._duration_fields: list[QDoubleSpinBox] = []
+        self._clock = QElapsedTimer()
+        self._expanded: set[EffectSpec] = set()
         self._reveal_timer = QTimer(self)
         self._reveal_timer.setSingleShot(True)
         self._reveal_timer.timeout.connect(self._reveal_spec)
@@ -63,7 +71,11 @@ class EffectPanel(QWidget):
         self.sp_t.setSuffix(" ms")
         self.sp_t.valueChanged.connect(self._apply_t)
         self.sp_t.editingFinished.connect(lambda: self._end_edit("移动特效点"))
-        f.addRow(tr("时间"), self.sp_t)
+        self.loop_button = QPushButton(tr("循环预览"))
+        self.loop_button.setCheckable(True)
+        self.loop_button.toggled.connect(self._start_loop)
+        self.loop_button.setToolTip(tr("在下方预览区循环播放这组特效，播放头保持原位"))
+        f.addRow(tr("时间"), _row(self.sp_t, self.loop_button))
         root.addWidget(self.box_cue)
 
         self.box_specs = QGroupBox(tr("包含的特效"))
@@ -103,11 +115,31 @@ class EffectPanel(QWidget):
             return cues[idx]
         return None
 
+    def _start_loop(self, active: bool) -> None:
+        if active:
+            self._clock.start()
+
+    def preview_position(self) -> float:
+        cue = self._cue()
+        if cue is None:
+            self.loop_button.setChecked(False)
+            return 0.0
+        duration = self.doc.project.cue_duration(cue)
+        return cue.t + self._clock.elapsed() % (duration + 250)
+
+    def hideEvent(self, event):
+        self.loop_button.setChecked(False)
+        super().hideEvent(event)
+
     def _spec_sig_now(self) -> tuple:
         cue = self._cue()
         if cue is None:
             return ()
-        return tuple((s.kind, id(s)) for s in cue.specs)
+        choices = ()
+        if any(s.kind in ("meteor", "prism") for s in cue.specs):
+            theme = self.doc.project.theme
+            choices = tuple((key, theme.styles[key].name) for key in theme.active_rows())
+        return (choices, tuple((s.kind, id(s), bool(s.beats)) for s in cue.specs))
 
     # ------------------------------------------------------------- 撤销
     def _begin_edit(self, label: str) -> None:
@@ -139,8 +171,9 @@ class EffectPanel(QWidget):
         """完整重建（切换选中特效点 / 结构变化时）。"""
         self._loading = True
         cue = self._cue()
-        cues = self.doc.project.effects
         has = cue is not None
+        if not has:
+            self.loop_button.setChecked(False)
         self.btn_del.setEnabled(has)
         self.box_cue.setEnabled(has)
         self.box_specs.setEnabled(has)
@@ -167,7 +200,7 @@ class EffectPanel(QWidget):
             self.sp_t.blockSignals(False)
             for field, spec in zip(self._duration_fields, cue.specs):
                 with QSignalBlocker(field):
-                    field.setValue(spec.dur_ms)
+                    field.setValue(spec.beats or spec.dur_ms)
         self._refresh_title()
 
     def _reveal_spec(self) -> None:
@@ -215,7 +248,9 @@ class EffectPanel(QWidget):
         _clear_layout(self.spec_box)
         self._spec_sig = self._spec_sig_now()
         if cue is None:
+            self._expanded.clear()
             return
+        self._expanded.intersection_update(cue.specs)
         for i, spec in enumerate(list(cue.specs)):
             self.spec_box.addWidget(self._spec_widget(cue, i, spec))
 
@@ -228,40 +263,130 @@ class EffectPanel(QWidget):
         if kind.findData(spec.kind) < 0:
             kind.addItem(spec.kind, spec.kind)
         kind.setCurrentIndex(kind.findData(spec.kind))
-        f.addRow(trf("特效 {n}", n=i + 1), kind)
+        enabled = QCheckBox(trf("特效 {n}", n=i + 1))
+        enabled.setToolTip(tr("启用特效"))
+        enabled.setChecked(spec.enabled)
+        enabled.toggled.connect(lambda value: self._set_spec(spec, "enabled", value, True))
+        f.addRow(enabled, kind)
         sp_dur = QDoubleSpinBox()
         self._duration_fields.append(sp_dur)
-        sp_dur.setRange(1, 20000)
-        sp_dur.setDecimals(0)
-        sp_dur.setSuffix(" ms")
-        sp_dur.setValue(float(spec.dur_ms))
-        sp_dur.valueChanged.connect(lambda v, s=spec: self._set_spec(s, "dur_ms", float(v)))
+        sp_dur.setDecimals(3 if spec.beats else 0)
+        sp_dur.setRange(.001 if spec.beats else 1, 64 if spec.beats else max(20000, spec.dur_ms))
+        sp_dur.setSingleStep(.25 if spec.beats else 10)
+        sp_dur.setValue(spec.beats or spec.dur_ms)
+        sp_dur.valueChanged.connect(lambda v: self._set_duration(cue, spec, v))
         sp_dur.editingFinished.connect(lambda: self._end_edit("修改特效时长"))
+        units = QComboBox()
+        units.setObjectName("duration_unit")
+        units.setFixedWidth(86)
+        units.addItem("ms", "ms")
+        units.addItem(tr("拍"), "beats")
+        units.setCurrentIndex(int(bool(spec.beats)))
+        units.currentIndexChanged.connect(lambda: self._switch_unit(cue, spec, units.currentData()))
+        f.addRow(tr("时长"), _row(sp_dur, units))
         sp_int = QDoubleSpinBox()
         sp_int.setRange(0.0, 3.0)
         sp_int.setSingleStep(0.05)
         sp_int.setDecimals(2)
         sp_int.setValue(float(spec.intensity))
-        sp_int.valueChanged.connect(lambda v, s=spec: self._set_spec(s, "intensity", float(v)))
+        sp_int.valueChanged.connect(lambda v: self._set_spec(spec, "intensity", float(v)))
         sp_int.editingFinished.connect(lambda: self._end_edit("修改特效强度"))
-        cb_color = ColorButton(spec.color)
-        cb_color.setEnabled(spec.kind != "shake")
-        kind.currentIndexChanged.connect(lambda: cb_color.setEnabled(kind.currentData() != "shake"))
-        kind.currentIndexChanged.connect(lambda: self._change_kind(spec, kind.currentData()))
-        cb_color.colorChanged.connect(
-            lambda c, s=spec: self._set_spec(s, "color", str(c), one_shot=True))
-        b_del = QPushButton(tr("移除"))
-        b_del.setEnabled(len(cue.specs) > 1)
-        b_del.clicked.connect(lambda *_, s=spec: self.remove_spec(s))
-        f.addRow(tr("时长"), sp_dur)
         f.addRow(tr("强度"), sp_int)
-        f.addRow(tr("颜色"), _row(cb_color, b_del))
+        if spec.kind != "shake":
+            color = ColorButton(spec.color)
+            color.colorChanged.connect(lambda value: self._set_spec(spec, "color", value, True))
+            f.addRow(tr("颜色"), color)
+        kind.currentIndexChanged.connect(lambda: self._change_kind(spec, kind.currentData()))
+        details = EffectControls(spec, self.doc.project.theme)
+        details.edited.connect(lambda attr, value, instant: self._set_spec(spec, attr, value, instant))
+        details.finished.connect(self.finish_edit)
+        expand = QPushButton(tr("调节参数"))
+        expand.setCheckable(True)
+        expand.setChecked(spec in self._expanded)
+        details.setVisible(expand.isChecked())
+        expand.toggled.connect(details.setVisible)
+        expand.toggled.connect(lambda on: self._expand(spec, on))
+        reset = QPushButton(tr("恢复默认"))
+        reset.clicked.connect(lambda: self._replace(cue, i, EffectSpec.from_dict({"kind": spec.kind})))
+        remove = QPushButton(tr("移除"))
+        remove.setEnabled(len(cue.specs) > 1)
+        remove.clicked.connect(lambda: self.remove_spec(spec))
+        f.addRow(_row(expand, reset, remove))
+        f.addRow(details)
+        save = QPushButton(tr("保存特效预设…"))
+        save.clicked.connect(lambda: self._save_preset(spec))
+        load = QPushButton(tr("载入预设…"))
+        load.clicked.connect(lambda: self._load_preset(cue, i))
+        details.layout().addRow(_row(save, load))
         for widget in (box, *box.findChildren(QWidget)):
             widget.setProperty("specIndex", i)
             widget.installEventFilter(self)
         return box
 
     # ------------------------------------------------------------- 编辑
+    def _expand(self, spec, expanded: bool) -> None:
+        if expanded:
+            self._expanded.add(spec)
+        else:
+            self._expanded.discard(spec)
+
+    def _replace(self, cue, index, replacement):
+        self.finish_edit()
+        before = self.doc.effect_snapshot()
+        if cue.specs[index] in self._expanded:
+            self._expanded.add(replacement)
+        cue.specs[index] = replacement
+        self.doc.commit_external("修改特效参数", before)
+        self.sync()
+        self.changed.emit()
+
+    def _save_preset(self, spec):
+        path, _ = QFileDialog.getSaveFileName(self, tr("保存特效预设…"), tr(spec.label()) + ".rbarfx",
+                                              "BeatBar-Studio (*.rbarfx)")
+        if not path:
+            return
+        if not path.lower().endswith(".rbarfx"):
+            path += ".rbarfx"
+        try:
+            write_json(path, {"app": "rbar-effect", "version": 1, "spec": spec.to_dict()})
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr("保存特效预设…"), str(exc))
+
+    def _load_preset(self, cue, index):
+        path, _ = QFileDialog.getOpenFileName(self, tr("载入预设…"), "", "BeatBar-Studio (*.rbarfx)")
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text("utf-8-sig"))
+            if data["app"] != "rbar-effect" or data["version"] != 1 or data["spec"]["kind"] not in EFFECT_KINDS:
+                raise ValueError(tr("无效的特效预设"))
+            spec = EffectSpec.from_dict(data["spec"])
+            if not math.isfinite(spec.dur_ms) or spec.dur_ms <= 0 or not 0 <= spec.intensity <= 3:
+                raise ValueError(tr("无效的特效预设"))
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            QMessageBox.warning(self, tr("载入预设…"), str(exc))
+            return
+        self._replace(cue, index, spec)
+
+    def _set_duration(self, cue, spec, value):
+        if spec.beats:
+            self._begin_edit("修改特效时长")
+            spec.beats = value
+            spec.dur_ms = self.doc.project.effect_duration(cue, spec)
+            self._live()
+        else:
+            self._set_spec(spec, "dur_ms", value)
+
+    def _switch_unit(self, cue, spec, unit):
+        self.finish_edit()
+        before = self.doc.effect_snapshot()
+        duration = self.doc.project.effect_duration(cue, spec)
+        spec.beats = self.doc.project.effect_beats(cue.t, duration) if unit == "beats" else 0.0
+        spec.dur_ms = duration
+        self.doc.commit_external("修改特效时长", before)
+        self.sync()
+        self.changed.emit()
+
     def _apply_t(self, *_) -> None:
         if self._loading:
             return
@@ -296,8 +421,11 @@ class EffectPanel(QWidget):
         self.finish_edit()
         before = self.doc.effect_snapshot()
         spec.kind = kind
-        self._spec_sig = self._spec_sig_now()
+        spec.params = {}
+        spec.note_type = ""
+        spec.particle_shape = "diamond"
         self.doc.commit_external("修改特效类型", before)
+        self.sync()
         self.changed.emit()
 
     def add_spec(self) -> None:

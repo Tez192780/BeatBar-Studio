@@ -91,7 +91,7 @@ class Doc(QObject):
         self.last_changes = changes.ChangeSet(fields)
         if self.last_changes.notes_changed:
             self.note_revision += 1
-        if "effects" in self.last_changes:
+        if "effects" in self.last_changes or self.last_changes.timing_changed:
             self.project.invalidate_effects()
         self.changed.emit(label)
 

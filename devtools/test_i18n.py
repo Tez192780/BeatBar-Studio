@@ -13,6 +13,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QTabWidget, QWidget
 from audit import translation_coverage
 from rbar import i18n, shortcuts
+from rbar.effect_types import EASINGS, EFFECT_TYPES, LAYERS
 from rbar.model import EFFECT_KINDS
 from rbar.score.i18n import T
 
@@ -29,7 +30,8 @@ class TranslationTest(unittest.TestCase):
         count, missing = translation_coverage()
         self.assertGreater(count, 0)
         self.assertEqual(missing, {})
-        for text in (*shortcuts.LABELS.values(), *EFFECT_KINDS.values()):
+        params = [p.label for effect in EFFECT_TYPES.values() for p in effect.controls.values()]
+        for text in (*shortcuts.LABELS.values(), *EFFECT_KINDS.values(), *EASINGS.values(), *LAYERS.values(), *params):
             self.assertIn(text, i18n._TABLE)
         tree = ast.parse(Path(i18n.__file__).read_text('utf8'))
         table = next(n.value for n in tree.body if isinstance(n, ast.AnnAssign) and n.target.id == '_TABLE')

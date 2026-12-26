@@ -30,11 +30,12 @@ class OverlayPainting:
             for column, (i, j) in enumerate(items):
                 cue = cues[i]
                 spec = cue.specs[j]
-                x, end = self.ms_to_x(cue.t), self.ms_to_x(cue.t + spec.dur_ms)
+                x, end = self.ms_to_x(cue.t), self.ms_to_x(cue.t + self.doc.project.effect_duration(cue, spec))
                 if end < GUTTER - 6 or x > w + 8:
                     continue
                 active = state.effect_selected(i, j)
                 color = QColor("#ffd166" if active else colors[(row + self._fx_offset) % len(colors)])
+                p.setOpacity(1.0 if spec.enabled else 0.44)
                 fill = QColor(color)
                 fill.setAlpha(62 if active else 34)
                 p.fillRect(QRectF(x, y + 2, end - x, FX_H - 4), fill)
@@ -45,7 +46,7 @@ class OverlayPainting:
                 p.setBrush(color)
                 p.drawPolygon(QPolygonF([QPointF(x, cy - rr), QPointF(x + rr, cy),
                                          QPointF(x, cy + rr), QPointF(x - rr, cy)]))
-                label = tr(spec.label())
+                label = tr(spec.label()) if spec.enabled else "Ⅱ  " + tr(spec.label())
                 next_x = w
                 if column + 1 < len(items):
                     next_x = self.ms_to_x(cues[items[column + 1][0]].t) - 8

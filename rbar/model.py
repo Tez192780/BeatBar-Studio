@@ -11,6 +11,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, asdict, field
 
 from .core.history import UndoStack as UndoStack  # 原导入路径兼容
+from .effect_types import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EFFECT_TYPES, EASINGS, LAYERS
 from .storage import write_json
 from .theme import Theme
 from .timing import BpmSegment, TimeMap
@@ -332,49 +333,66 @@ class ExportSettings:
 
 
 # --------------------------------------------------------------------- 特效
-EFFECT_KINDS = {
-    "flash": "全屏闪白",
-    "burst": "判定点扩散",
-    "shake": "画面震动",
-    "glow": "发光脉冲",
-    "stripe": "横向扫光",
-}
-
-EFFECT_DEFAULT_DUR = {
-    "flash": 200.0,
-    "burst": 420.0,
-    "shake": 320.0,
-    "glow": 380.0,
-    "stripe": 340.0,
-}
-
-
 @dataclass(eq=False)
 class EffectSpec:
-    """一条特效：种类 + 时长 + 强度 + 颜色。"""
+    """A beat duration overrides the millisecond fallback when a project tempo map is available."""
 
     kind: str = "flash"
     dur_ms: float = EFFECT_DEFAULT_DUR["flash"]
     intensity: float = 1.0
     color: str = "#ffffff"
+    enabled: bool = True
+    layer: str = "auto"
+    easing: str = "linear"
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+    beats: float = 0.0
+    params: dict[str, float] = field(default_factory=dict)
+    note_type: str = ""
+    particle_shape: str = "diamond"
 
     def label(self) -> str:
         return EFFECT_KINDS.get(self.kind, self.kind)
 
+    def parameters(self) -> dict:
+        controls = EFFECT_TYPES[self.kind].controls
+        return {key: control.normalized(self.params.get(key)) for key, control in controls.items()}
+
     def to_dict(self) -> dict:
-        return {"kind": self.kind, "dur_ms": round(float(self.dur_ms), 2),
+        data = {"kind": self.kind, "dur_ms": round(float(self.dur_ms), 2),
                 "intensity": round(float(self.intensity), 3), "color": self.color}
+        for key in ("enabled", "layer", "easing", "fade_in", "fade_out", "beats", "note_type", "particle_shape"):
+            if getattr(self, key) != getattr(EffectSpec, key):
+                data[key] = getattr(self, key)
+        if self.params:
+            data["params"] = self.params.copy()
+        return data
 
     @staticmethod
     def from_dict(d: dict) -> "EffectSpec":
         kind = str(d.get("kind", "flash") or "flash")
-        return EffectSpec(
+        spec = EffectSpec(
             kind,
             float(d.get("dur_ms", EFFECT_DEFAULT_DUR.get(kind, 220.0)) or 0.0),
-            # 缺少强度的旧工程仍沿用旧默认值。
             float(d.get("intensity", 1.0) if d.get("intensity") is not None else 1.0),
             str(d.get("color", "#ffffff") or "#ffffff"),
         )
+        spec.enabled = d.get("enabled", True) is not False
+        layer = str(d.get("layer", "auto"))
+        easing = str(d.get("easing", "linear"))
+        spec.layer = layer if layer in LAYERS else "auto"
+        spec.easing = easing if easing in EASINGS else "linear"
+        for key, limit in (("fade_in", 20000), ("fade_out", 20000), ("beats", 64)):
+            value = d.get(key, 0)
+            if type(value) in (int, float) and 0 <= value <= limit:
+                setattr(spec, key, float(value))
+        spec.note_type = str(d.get("note_type") or "")
+        spec.particle_shape = str(d.get("particle_shape") or "diamond")
+        params = d.get("params")
+        if isinstance(params, dict) and kind in EFFECT_TYPES:
+            spec.params = {key: param.normalized(params[key]) for key, param in EFFECT_TYPES[kind].controls.items()
+                           if key in params}
+        return spec
 
 
 @dataclass(eq=False)
@@ -517,12 +535,31 @@ class Project:
         self._effect_key = None
         self.effect_revision += 1
 
+    def effect_clock(self, start: float) -> tuple[TimeMap, float]:
+        clip = self.audio_clip_at(start)
+        if clip is not None:
+            return clip.timemap, clip.timeline_to_source(start)
+        return self.chart.timemap, start
+
+    def effect_beats(self, start: float, duration: float) -> float:
+        tm, source = self.effect_clock(start)
+        return min(64.0, max(0.001, tm.beat(source + duration) - tm.beat(source)))
+
+    def effect_duration(self, cue: EffectCue, spec: EffectSpec) -> float:
+        if not spec.beats:
+            return max(1.0, spec.dur_ms)
+        tm, source = self.effect_clock(cue.t)
+        return max(1.0, tm.ms(tm.beat(source) + spec.beats) - source)
+
+    def cue_duration(self, cue: EffectCue) -> float:
+        return max((self.effect_duration(cue, spec) for spec in cue.specs), default=1.0)
+
     def visible_effects(self, t_ms: float):
         key = (id(self.effects), len(self.effects))
         if self._effect_key != key:
             self._effect_order = sorted(self.effects, key=lambda c: c.t)
             self._effect_times = [c.t for c in self._effect_order]
-            self._effect_span = max((c.dur_ms for c in self.effects), default=0.0)
+            self._effect_span = max((self.cue_duration(c) for c in self.effects), default=0.0)
             self._effect_key = key
         lo = bisect_left(self._effect_times, t_ms - self._effect_span)
         hi = bisect_right(self._effect_times, t_ms)
@@ -530,12 +567,13 @@ class Project:
 
     def effect_cues_at(self, t_ms: float, pad: float = 0.0) -> list[EffectCue]:
         return [c for c in self.effects
-                if c.t - pad <= float(t_ms) < c.t + c.dur_ms + pad]
+                if c.t - pad <= float(t_ms) < c.t + self.cue_duration(c) + pad]
 
     # --------------------------------------------------------- 片段辅助
     def invalidate_clips(self) -> None:
         """片段就地移动、调整长度或更换 ID 后调用。"""
         self._clip_cache_key = None
+        self.invalidate_effects()
 
     def _index_clips(self) -> None:
         key = (id(self.clips), len(self.clips))

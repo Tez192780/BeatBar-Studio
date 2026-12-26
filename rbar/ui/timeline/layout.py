@@ -48,7 +48,7 @@ class TimelineLayout:
             lo = min([lo] + [c.offset_ms for c, _ in self._clips])
         lo = min(0.0, lo)
         hi = max(hi + 1500.0, self._dur_ms, self.doc.project.media_end_ms())
-        hi = max(hi, max((c.t + c.dur_ms for c in self.doc.project.effects), default=0.0))
+        hi = max(hi, max((c.t + self.doc.project.cue_duration(c) for c in self.doc.project.effects), default=0.0))
         return max(4000.0, hi - lo + 500.0)
 
     # ------------------------------------------------------------ 坐标换算
@@ -99,7 +99,7 @@ class TimelineLayout:
                         lanes.append([])
                     lane = heappop(free)
                     lanes[lane].append((i, j))
-                    heappush(busy, (cue.t + spec.dur_ms + padding, lane))
+                    heappush(busy, (cue.t + project.effect_duration(cue, spec) + padding, lane))
             self._fx_key = key
             self._fx_rows = lanes
             self._fx_offset = min(self._fx_offset, max(0, len(lanes) - self._fx_capacity()))
@@ -268,7 +268,7 @@ class TimelineLayout:
         for i, j in items:
             cue = self.doc.project.effects[i]
             left = self.ms_to_x(cue.t)
-            right = self.ms_to_x(cue.t + cue.specs[j].dur_ms)
+            right = self.ms_to_x(cue.t + self.doc.project.effect_duration(cue, cue.specs[j]))
             head, tail = abs(pos.x() - left), abs(pos.x() - right)
             if tail <= 6 and (y >= FX_H - 10 or tail < head):
                 return i, j, "tail"
@@ -288,7 +288,7 @@ class TimelineLayout:
             for i, j in items:
                 cue = self.doc.project.effects[i]
                 left = self.ms_to_x(cue.t)
-                right = self.ms_to_x(cue.t + cue.specs[j].dur_ms)
+                right = self.ms_to_x(cue.t + self.doc.project.effect_duration(cue, cue.specs[j]))
                 if left - 5 <= rect.right() and right + 2 >= max(GUTTER, rect.left()):
                     yield i, j
 

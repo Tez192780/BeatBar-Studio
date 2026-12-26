@@ -54,7 +54,9 @@ class EffectDrag:
         self.start = self.source.t
         self.index = max(0, doc.state.selected_spec)
         self.spec = self.source.specs[self.index]
-        self.duration = self.spec.dur_ms
+        self.duration = doc.project.effect_duration(self.cue, self.spec)
+        self.original_ms = self.spec.dur_ms
+        self.original_beats = self.spec.beats
         self.single = single and len(self.source.specs) > 1
 
     def update(self, delta_ms: float, snap=None) -> bool:
@@ -62,8 +64,12 @@ class EffectDrag:
         if self.cue not in project.effects or self.spec not in self.cue.specs:
             return False  # 工程切换或撤销已重建特效点。
         if self.resize:
-            self.spec.dur_ms = (min(20000, max(1, round(self.duration + delta_ms)))
-                                if delta_ms else self.duration)
+            length = max(1, round(self.duration + delta_ms))
+            if self.original_beats:
+                self.spec.beats = project.effect_beats(self.start, length) if delta_ms else self.original_beats
+                self.spec.dur_ms = project.effect_duration(self.cue, self.spec) if delta_ms else self.original_ms
+            else:
+                self.spec.dur_ms = min(20000, length) if delta_ms else self.original_ms
             project.invalidate_effects()
             return True
 

@@ -93,6 +93,7 @@ class BarRenderer(
         # 画面震动：清屏之后再位移，保证边缘不会留下未擦除的残像
         effects = self._active_effects(t_ms)
         sx, sy = self._shake_offset(t_ms, effects)
+        p.save()
         if sx or sy:
             p.translate(sx * w, sy * h)
         if self.th.plate.mode == "plate":
@@ -142,3 +143,4 @@ class BarRenderer(
         self._draw_judge_layers(p, w, h, t_ms, post)
         self._draw_overlays(p, w, h, t_ms)
         self._draw_effects(p, w, h, t_ms, effects)
+        p.restore()

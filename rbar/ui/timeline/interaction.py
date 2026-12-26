@@ -305,7 +305,8 @@ class TimelineInteraction:
         snap = None if modifiers & Qt.AltModifier else self.snap
         if drag.update(delta, snap):
             cue = drag.cue
-            self.statusMessage.emit(f"{tr(drag.spec.label())}   ·   {fmt_time(cue.t)}   ·   {drag.spec.dur_ms:.0f} ms")
+            duration = self.doc.project.effect_duration(cue, drag.spec)
+            self.statusMessage.emit(f"{tr(drag.spec.label())}   ·   {fmt_time(cue.t)}   ·   {duration:.0f} ms")
             self.effectPreviewChanged.emit()
             self.update()
 
@@ -387,8 +388,9 @@ class TimelineInteraction:
             idx, spec_index, part = self._fx_target(pos)
             self.setCursor(Qt.SizeHorCursor if part == "tail" else Qt.OpenHandCursor if idx >= 0 else Qt.ArrowCursor)
             if idx >= 0:
-                spec = self.doc.project.effects[idx].specs[spec_index]
-                self.statusMessage.emit(f"{tr(spec.label())}   ·   {spec.dur_ms:.0f} ms")
+                cue = self.doc.project.effects[idx]
+                spec = cue.specs[spec_index]
+                self.statusMessage.emit(f"{tr(spec.label())}   ·   {self.doc.project.effect_duration(cue, spec):.0f} ms")
             return
         n = self._note_at(pos)
         bpm = self._bpm_at(pos) if pos.y() <= BPM_H else -1
