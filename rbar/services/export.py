@@ -11,7 +11,9 @@ from .tasks import Task
 
 class ExportJob(Task):
     def __init__(self, project: Project, ffmpeg: str, duration_ms: float, parent=None):
-        snapshot = copy.deepcopy(project, {id(project.undo_stack): UndoStack()})
+        # Mix buffers are replaced, never edited in place. Keep the current one alive for spectrum effects.
+        snapshot = copy.deepcopy(project, {id(project.undo_stack): UndoStack(),
+                                           id(project.effect_audio): project.effect_audio})
         stop = threading.Event()
 
         def encode():

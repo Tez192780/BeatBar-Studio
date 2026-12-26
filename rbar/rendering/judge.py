@@ -110,7 +110,19 @@ class JudgeLayer:
 
     def _draw_judge(self, p: QPainter, w: float, h: float, t_ms: float,
                     draw_mini: bool = True) -> None:
-        js: JudgeStyle = self.th.judge
+        if self.judge_scale != 1.0:
+            p.save()
+            pivot = self.judge_x(w)
+            p.translate(pivot, h * .5)
+            p.scale(self.judge_scale, self.judge_scale)
+            p.translate(-pivot, -h * .5)
+            self._paint_judge(p, w, h, t_ms, draw_mini)
+            p.restore()
+        else:
+            self._paint_judge(p, w, h, t_ms, draw_mini)
+
+    def _paint_judge(self, p, w, h, t_ms, draw_mini):
+        js = self.th.judge
         if str(getattr(js, "mode", "diamond")) == "dumbbell":
             self._draw_judge_dumbbell(p, w, h, t_ms)
             return

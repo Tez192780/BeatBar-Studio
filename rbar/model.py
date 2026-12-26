@@ -12,6 +12,7 @@ from dataclasses import dataclass, asdict, field
 
 from .core.history import UndoStack as UndoStack  # 原导入路径兼容
 from .effect_types import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EFFECT_TYPES, EASINGS, LAYERS
+from .keyframes import Keyframe, read_tracks
 from .storage import write_json
 from .theme import Theme
 from .timing import BpmSegment, TimeMap
@@ -350,6 +351,7 @@ class EffectSpec:
     params: dict[str, float] = field(default_factory=dict)
     note_type: str = ""
     particle_shape: str = "diamond"
+    tracks: dict[str, tuple[Keyframe, ...]] = field(default_factory=dict)
 
     def label(self) -> str:
         return EFFECT_KINDS.get(self.kind, self.kind)
@@ -366,6 +368,8 @@ class EffectSpec:
                 data[key] = getattr(self, key)
         if self.params:
             data["params"] = self.params.copy()
+        if self.tracks:
+            data["tracks"] = {name: [point.to_dict() for point in track] for name, track in self.tracks.items()}
         return data
 
     @staticmethod
@@ -388,6 +392,7 @@ class EffectSpec:
                 setattr(spec, key, float(value))
         spec.note_type = str(d.get("note_type") or "")
         spec.particle_shape = str(d.get("particle_shape") or "diamond")
+        spec.tracks = read_tracks(kind, d.get("tracks"))
         params = d.get("params")
         if isinstance(params, dict) and kind in EFFECT_TYPES:
             spec.params = {key: param.normalized(params[key]) for key, param in EFFECT_TYPES[kind].controls.items()
@@ -521,6 +526,7 @@ class Project:
         self.video_path: str = ""      # 兼容旧工程：= 第一个视频片段
         self.clips: list[MediaClip] = []
         self.audio_duration_ms: float = 0.0
+        self.effect_audio = None  # Runtime-only reference to the current mix and sample rate.
         self.path: str = ""
         self._clip_cache_key = None
         self._effect_key = None
@@ -753,6 +759,7 @@ class Project:
                 c = self.nearest_note_clip(n.t) if old_version < 3 else self.audio_clip_at(n.t)
                 n.clip_id = c.id if c else ""
 
+        self.effect_audio = None
         self.undo_stack = UndoStack.from_dict(d.get("history"), len(self.chart), base)
 
         # 兼容字段

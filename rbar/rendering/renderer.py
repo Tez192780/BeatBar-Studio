@@ -6,6 +6,8 @@ import os
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QImage
 from ..model import Project
+from ..effect_types import NOTE_TRANSFORMS, SCREEN_EFFECTS
+from . import screen_effects
 from .geometry import BarGeometry
 from .background import BackgroundLayer
 from .overlays import OverlayLayer
@@ -23,6 +25,8 @@ class BarRenderer(
     def __init__(self, project: Project):
         self.p = project
         self.frame_ms = 0.0
+        self.note_transforms = []
+        self.judge_scale = 1.0
         self._stat_source = None
         self._stat_order = []
         self._plate_key: tuple | None = None
@@ -92,6 +96,18 @@ class BarRenderer(
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         # 画面震动：清屏之后再位移，保证边缘不会留下未擦除的残像
         effects = self._active_effects(t_ms)
+        filters = [frame for frame in effects if frame.spec.kind in SCREEN_EFFECTS]
+        if filters:
+            image = screen_effects.compose(self, w, h, t_ms, effects, filters)
+            p.drawImage(rect, image, rect)
+        else:
+            self._render_bar(p, w, h, t_ms, effects)
+
+    def _render_bar(self, p, w, h, t_ms, effects):
+        self.frame_ms = t_ms
+        self.note_transforms = [(frame, frame.spec.parameters()) for frame in effects
+                                if frame.spec.kind in NOTE_TRANSFORMS]
+        self.judge_scale = self._collapse_scale(effects)
         sx, sy = self._shake_offset(t_ms, effects)
         p.save()
         if sx or sy:

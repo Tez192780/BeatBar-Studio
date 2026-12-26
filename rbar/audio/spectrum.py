@@ -130,3 +130,21 @@ def spectrogram(
     all_db *= (255.0 / dynamic_db)
     return Spectrogram(np.ascontiguousarray(all_db.astype(np.uint8)),
                        hop * 1000.0 / sr, f_min, f_max)
+
+
+def spectrum_levels(samples: np.ndarray, rate: int, time_ms: float, count: int) -> np.ndarray:
+    """Read the same local FFT window at a given timestamp, including after a seek."""
+    size = 4096
+    center = int(time_ms * rate / 1000)
+    if center < 0 or center >= len(samples):
+        return np.zeros(count)
+    left = max(0, center - size // 2)
+    right = min(len(samples), center + size // 2)
+    window = np.zeros(size, dtype=np.float32)
+    offset = left - center + size // 2
+    window[offset:offset + right - left] = mono_view(samples[left:right])
+    spectrum = np.abs(np.fft.rfft(window * np.hanning(size))) * (2 / size)
+    edges = np.geomspace(40, min(rate / 2, 16000), count + 1)
+    bins = np.clip(np.round(edges * size / rate).astype(int), 0, len(spectrum) - 1)
+    values = np.maximum.reduceat(spectrum, bins)[:-1]
+    return np.clip((20 * np.log10(np.maximum(values, 1e-7)) + 66) / 66, 0, 1) ** .8

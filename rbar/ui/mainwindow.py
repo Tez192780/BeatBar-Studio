@@ -48,6 +48,7 @@ from ..services.media import MediaSession
 from ..services.projects import ProjectStore
 from ..tasks import Task
 from ..updater import PAGE as RELEASES_PAGE
+from .effect_batch import EffectBatchDialog
 from .dialogs import BpmSegmentDialog, FillRangeDialog, TapTempoDialog
 from .panels import (ChartPanel, EffectPanel, ExportPanel, HistoryPanel,
                      NoteTypePanel, SettingsPanel, StatsPanel, StylePanel)
@@ -347,6 +348,7 @@ class MainWindow(QMainWindow):
 
         m_tool = self.menuBar().addMenu("工具")
         m_tool.addAction(act("区间批量填充音符…", lambda: self.fill_range()))
+        m_tool.addAction(act("批量添加特效…", self.batch_effects))
         m_tool.addAction(act("Tap 测速…", self.tap_tempo_dialog))
         m_tool.addAction(act("自动检测 BPM…", self.auto_bpm))
         m_tool.addAction(act("在当前时间插入 BPM 段…", lambda: self.add_bpm_segment_at(self.position_ms)))
@@ -466,6 +468,9 @@ class MainWindow(QMainWindow):
         self.timeline.clipMoved.connect(self._rebuild_media)
         self.timeline.clipSplitRequested.connect(self.split_selected_clip)
         self.timeline.clipDeleteRequested.connect(self.delete_selected_clip)
+        self.timeline.effectBatchRequested.connect(self.batch_effects)
+        self.panel_effect.batchRequested.connect(self.batch_effects)
+        self.panel_effect.editingAnimation.connect(self.pause)
         self.timeline.effectDragStarted.connect(self.pause)
         self.timeline.effectPreviewChanged.connect(self.panel_effect.sync)
         self.timeline.effectPreviewChanged.connect(self.preview.update)
@@ -508,6 +513,18 @@ class MainWindow(QMainWindow):
                 i18n.trf("已选中片段：{name}（无音频）", name=c.label), 3000)
 
     # --------------------------------------------------------- 特效轨
+    def batch_effects(self) -> None:
+        self.pause()
+        self.panel_effect.loop_button.setChecked(False)
+        self.panel_effect.finish_edit()
+        dialog = EffectBatchDialog(self.doc, self.position_ms, self)
+        if dialog.exec() == QDialog.Accepted and dialog.added:
+            effects.insert_cues(self.doc, dialog.added, "批量添加特效")
+            self._on_effect_selected(self.doc.state.selected_effect)
+            self.timeline.reveal_effect()
+            self.seek(dialog.added[0].t)
+        dialog.deleteLater()
+
     def _effect_preview_toggled(self, active: bool) -> None:
         if active:
             self.pause()
@@ -996,6 +1013,8 @@ class MainWindow(QMainWindow):
         self._push_beats()
         self.panel_export.refresh_estimate()
         self.timeline.set_audio(None, self.engine.duration_ms)
+        project.effect_audio = None
+        self.panel_effect.sync()
         self.spectrum.set_audio(None, sr)
         video = [(c, self.media.films.get(c.path)) for c in project.video_clips]
         self.refvideo.set_clips(video, self.settings.ffmpeg)
@@ -1005,6 +1024,9 @@ class MainWindow(QMainWindow):
 
     def _mix_ready(self, mix, peaks):
         self.engine.install_mix(mix)
+        self.doc.project.effect_audio = (mix, self.engine.sr) if mix is not None else None
+        self.panel_effect.sync()
+        self.preview.update()
         self.timeline.set_audio(peaks, self.engine.duration_ms)
         self.spectrum.set_audio(mix, self.engine.sr)
         self.timeline.set_clips(self.media.clip_items(self.doc.project))
@@ -1975,7 +1997,8 @@ class MainWindow(QMainWindow):
             "  点击色条选中单条特效，拖动各自的右端手柄独立调节时长。\n"
             "  拖动特效轨空白处框选，Ctrl+C 复制，Ctrl+V 粘贴到鼠标处。\n"
             "  点击「调节参数」设置缓动、淡入淡出和专属参数，时长可选毫秒或拍。\n"
-            "  点击「循环预览」反复查看效果，再次点击返回原播放位置。\n\n"
+            "  点击「循环预览」反复查看效果，再次点击返回原播放位置。\n"
+            "  「批量添加特效」支持按节拍和音符生成，或载入组合。点击「关键帧」编辑参数曲线。\n\n"
             "【撤销历史】\n"
             "  右侧「历史」页可跳转到任意一步。工程会保存最近 150 步操作和当前位置。\n\n"
             "【样式包 .rbarstyle】\n"

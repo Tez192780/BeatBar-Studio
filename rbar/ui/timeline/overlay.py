@@ -46,6 +46,13 @@ class OverlayPainting:
                 p.setBrush(color)
                 p.drawPolygon(QPolygonF([QPointF(x, cy - rr), QPointF(x + rr, cy),
                                          QPointF(x, cy + rr), QPointF(x - rr, cy)]))
+                if spec.tracks:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(color.lighter(140))
+                    times = {frame.time for track in spec.tracks.values() for frame in track}
+                    for time in times:
+                        px = x + time * (end - x)
+                        p.drawEllipse(QPointF(px, y + FX_H - 5), 2.5, 2.5)
                 label = tr(spec.label()) if spec.enabled else "Ⅱ  " + tr(spec.label())
                 next_x = w
                 if column + 1 < len(items):

@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import json
-import math
-from pathlib import Path
-
 from PySide6.QtCore import QElapsedTimer, QEvent, QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
+from ...core.effect_rules import load_group, save_group
+from ...core.effects import copy_selected
 from ...doc import Doc
+from ...effect_types import GLOBAL_EFFECTS, NOTE_EFFECTS
 from ...i18n import tr, trf
+from ...keyframes import COMMON, channels
 from ...model import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EffectCue, EffectSpec
 from ...storage import write_json
+from ..keyframe_dialog import KeyframeDialog
 from ..widgets import ColorButton, _scroll, _row, _clear_layout
 from .effect_controls import EffectControls
 
@@ -28,6 +29,8 @@ class EffectPanel(QWidget):
 
     changed = Signal()             # 数据已改，时间轴 / 预览需要重画
     specSelected = Signal()
+    batchRequested = Signal()
+    editingAnimation = Signal()
     createRequested = Signal()     # 在播放头处新建（主窗口负责统一快照）
 
     def __init__(self, doc: Doc, parent=None):
@@ -62,6 +65,11 @@ class EffectPanel(QWidget):
         bar.addWidget(self.btn_new)
         bar.addWidget(self.btn_del)
         root.addLayout(bar)
+        self.batch = QPushButton(tr("批量添加特效…"))
+        self.batch.clicked.connect(self.batchRequested.emit)
+        self.save_group = QPushButton(tr("保存组合…"))
+        self.save_group.clicked.connect(self._save_group)
+        root.addWidget(_row(self.batch, self.save_group))
 
         self.box_cue = QGroupBox(tr("特效点"))
         f = QFormLayout(self.box_cue)
@@ -136,10 +144,11 @@ class EffectPanel(QWidget):
         if cue is None:
             return ()
         choices = ()
-        if any(s.kind in ("meteor", "prism") for s in cue.specs):
+        if any(s.kind in NOTE_EFFECTS for s in cue.specs):
             theme = self.doc.project.theme
             choices = tuple((key, theme.styles[key].name) for key in theme.active_rows())
-        return (choices, tuple((s.kind, id(s), bool(s.beats)) for s in cue.specs))
+        return (choices, self.doc.project.effect_audio is not None,
+                tuple((s.kind, id(s), bool(s.beats)) for s in cue.specs))
 
     # ------------------------------------------------------------- 撤销
     def _begin_edit(self, label: str) -> None:
@@ -174,6 +183,7 @@ class EffectPanel(QWidget):
         has = cue is not None
         if not has:
             self.loop_button.setChecked(False)
+        self.save_group.setEnabled(has)
         self.btn_del.setEnabled(has)
         self.box_cue.setEnabled(has)
         self.box_specs.setEnabled(has)
@@ -271,7 +281,7 @@ class EffectPanel(QWidget):
         sp_dur = QDoubleSpinBox()
         self._duration_fields.append(sp_dur)
         sp_dur.setDecimals(3 if spec.beats else 0)
-        sp_dur.setRange(.001 if spec.beats else 1, 64 if spec.beats else max(20000, spec.dur_ms))
+        sp_dur.setRange(.001 if spec.beats else 1, 64 if spec.beats else 86400000)
         sp_dur.setSingleStep(.25 if spec.beats else 10)
         sp_dur.setValue(spec.beats or spec.dur_ms)
         sp_dur.valueChanged.connect(lambda v: self._set_duration(cue, spec, v))
@@ -292,10 +302,14 @@ class EffectPanel(QWidget):
         sp_int.valueChanged.connect(lambda v: self._set_spec(spec, "intensity", float(v)))
         sp_int.editingFinished.connect(lambda: self._end_edit("修改特效强度"))
         f.addRow(tr("强度"), sp_int)
-        if spec.kind != "shake":
+        if spec.kind not in GLOBAL_EFFECTS:
             color = ColorButton(spec.color)
             color.colorChanged.connect(lambda value: self._set_spec(spec, "color", value, True))
             f.addRow(tr("颜色"), color)
+        if spec.kind == "spectrum" and self.doc.project.effect_audio is None:
+            hint = QLabel(tr("频谱律动使用工程混音，请先导入音频。"))
+            hint.setWordWrap(True)
+            f.addRow(hint)
         kind.currentIndexChanged.connect(lambda: self._change_kind(spec, kind.currentData()))
         details = EffectControls(spec, self.doc.project.theme)
         details.edited.connect(lambda attr, value, instant: self._set_spec(spec, attr, value, instant))
@@ -311,7 +325,10 @@ class EffectPanel(QWidget):
         remove = QPushButton(tr("移除"))
         remove.setEnabled(len(cue.specs) > 1)
         remove.clicked.connect(lambda: self.remove_spec(spec))
-        f.addRow(_row(expand, reset, remove))
+        keys = QPushButton(tr("关键帧…"))
+        keys.setEnabled(spec.kind in EFFECT_KINDS)
+        keys.clicked.connect(lambda: self._keyframes(cue, i))
+        f.addRow(_row(expand, keys, reset, remove))
         f.addRow(details)
         save = QPushButton(tr("保存特效预设…"))
         save.clicked.connect(lambda: self._save_preset(spec))
@@ -340,6 +357,15 @@ class EffectPanel(QWidget):
         self.sync()
         self.changed.emit()
 
+    def _keyframes(self, cue, index):
+        self.finish_edit()
+        self.loop_button.setChecked(False)
+        self.editingAnimation.emit()
+        dialog = KeyframeDialog(self.doc.project, cue, cue.specs[index], self)
+        if dialog.exec() == QDialog.Accepted and dialog.spec.tracks != cue.specs[index].tracks:
+            self._replace(cue, index, dialog.spec)
+        dialog.deleteLater()
+
     def _save_preset(self, spec):
         path, _ = QFileDialog.getSaveFileName(self, tr("保存特效预设…"), tr(spec.label()) + ".rbarfx",
                                               "BeatBar-Studio (*.rbarfx)")
@@ -352,21 +378,35 @@ class EffectPanel(QWidget):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, tr("保存特效预设…"), str(exc))
 
+    def _save_group(self):
+        self.finish_edit()
+        cue = self._cue()
+        if cue is None:
+            return
+        if self.doc.state.extra_effects:
+            cues = [EffectCue.from_dict(item) for item in copy_selected(self.doc)]
+        else:
+            cues = [cue]
+        path, _ = QFileDialog.getSaveFileName(self, tr("保存组合…"), "", "BeatBar-Studio (*.rbarfx)")
+        if path:
+            try:
+                save_group(path if path.lower().endswith(".rbarfx") else path + ".rbarfx", cues)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, tr("保存组合…"), str(exc))
+
     def _load_preset(self, cue, index):
         path, _ = QFileDialog.getOpenFileName(self, tr("载入预设…"), "", "BeatBar-Studio (*.rbarfx)")
         if not path:
             return
         try:
-            data = json.loads(Path(path).read_text("utf-8-sig"))
-            if data["app"] != "rbar-effect" or data["version"] != 1 or data["spec"]["kind"] not in EFFECT_KINDS:
-                raise ValueError(tr("无效的特效预设"))
-            spec = EffectSpec.from_dict(data["spec"])
-            if not math.isfinite(spec.dur_ms) or spec.dur_ms <= 0 or not 0 <= spec.intensity <= 3:
-                raise ValueError(tr("无效的特效预设"))
-        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-            QMessageBox.warning(self, tr("载入预设…"), str(exc))
+            group = load_group(path)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            QMessageBox.warning(self, tr("载入预设…"), tr("无效的特效预设"))
             return
-        self._replace(cue, index, spec)
+        if len(group) != 1 or len(group[0].specs) != 1:
+            QMessageBox.information(self, tr("载入预设…"), tr("请在「批量添加特效」中载入组合预设。"))
+            return
+        self._replace(cue, index, group[0].specs[0])
 
     def _set_duration(self, cue, spec, value):
         if spec.beats:
@@ -422,6 +462,8 @@ class EffectPanel(QWidget):
         before = self.doc.effect_snapshot()
         spec.kind = kind
         spec.params = {}
+        shared = COMMON.keys() & channels(kind).keys() if kind in EFFECT_KINDS else set()
+        spec.tracks = {key: points for key, points in spec.tracks.items() if key in shared}
         spec.note_type = ""
         spec.particle_shape = "diamond"
         self.doc.commit_external("修改特效类型", before)

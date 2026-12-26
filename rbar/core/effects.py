@@ -20,19 +20,25 @@ def copy_selected(doc: Doc) -> list[dict]:
 
 
 def paste(doc: Doc, items: list[dict], at_ms: float) -> None:
-    before = doc.effect_snapshot()
     anchor = items[0]["t"]
     added = []
     for item in items:
         cue = EffectCue.from_dict(item)
         cue.t = max(0.0, at_ms) + (item["t"] - anchor)
         added.append(cue)
+    insert_cues(doc, added, "粘贴特效")
+
+
+def insert_cues(doc: Doc, added: list[EffectCue], label: str) -> None:
+    if not added:
+        return
+    before = doc.effect_snapshot()
     doc.project.effects.extend(added)
     doc.project.sort_effects()
     doc.clear_selection()
     indices = {cue: i for i, cue in enumerate(doc.project.effects)}
     doc.state.select_effects((indices[cue], j) for cue in added for j in range(len(cue.specs)))
-    doc.commit_external("粘贴特效", before)
+    doc.commit_external(label, before)
 
 
 def remove_selected(doc: Doc) -> None:
@@ -69,7 +75,7 @@ class EffectDrag:
                 self.spec.beats = project.effect_beats(self.start, length) if delta_ms else self.original_beats
                 self.spec.dur_ms = project.effect_duration(self.cue, self.spec) if delta_ms else self.original_ms
             else:
-                self.spec.dur_ms = min(20000, length) if delta_ms else self.original_ms
+                self.spec.dur_ms = min(86400000, length) if delta_ms else self.original_ms
             project.invalidate_effects()
             return True
 

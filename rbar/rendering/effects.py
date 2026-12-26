@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, replace
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush, QColor, QGradient, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient,
 )
-from ..effect_types import EFFECT_TYPES, ease
+from ..effect_types import EFFECT_TYPES, GLOBAL_EFFECTS, ease
+from ..keyframes import sample
+from ..model import EffectSpec
 from . import effect_shapes
 from .colors import paint_brush, parse_paint
 from .primitives import WHITE, mix, qc
+
+
+@dataclass(frozen=True)
+class EffectFrame:
+    spec: EffectSpec
+    progress: float
+    opacity: float
+    duration: float
+    animated: dict
 
 
 class EffectLayer:
@@ -21,27 +33,54 @@ class EffectLayer:
         for cue in self.p.visible_effects(t_ms):
             elapsed = t_ms - cue.t
             for spec in cue.specs:
-                if not spec.enabled or spec.kind not in EFFECT_TYPES or spec.intensity <= 0:
+                if not spec.enabled or spec.kind not in EFFECT_TYPES:
                     continue
                 duration = self.p.effect_duration(cue, spec)
                 if not 0 <= elapsed < duration:
                     continue
                 opacity = min(1.0, elapsed / spec.fade_in if spec.fade_in else 1.0,
                               (duration - elapsed) / spec.fade_out if spec.fade_out else 1.0)
-                if opacity > 0:
-                    active.append((spec, ease(spec.easing, elapsed / duration), opacity, duration))
+                progress = elapsed / duration
+                animated = {name: sample(track, progress) for name, track in spec.tracks.items() if track}
+                if animated:
+                    controls = EFFECT_TYPES[spec.kind].controls
+                    params = {key: value for key, value in animated.items() if key in controls}
+                    spec = replace(spec, params={**spec.params, **params},
+                                   intensity=animated.get('intensity', spec.intensity),
+                                   color=animated.get('color', spec.color))
+                    opacity *= animated.get('opacity', 100) / 100
+                if opacity > 0 and spec.intensity > 0:
+                    active.append(EffectFrame(spec, ease(spec.easing, progress), opacity, duration, animated))
         return active
+
+    @staticmethod
+    def _collapse_scale(effects):
+        scale = 1.0
+        for frame in effects:
+            if frame.spec.kind != 'collapse':
+                continue
+            params = frame.spec.parameters()
+            u = frame.progress
+            contraction = params['depth'] * math.sin(min(1, u / .54) * math.pi) ** 2
+            rebound = params['peak'] * math.sin(max(0, (u - .46) / .54) * math.pi) ** 2
+            scale *= 1 + (rebound - contraction) * frame.spec.intensity * frame.opacity / 100
+        return max(.025, min(4, scale))
 
     def _shake_offset(self, t_ms: float, effects=None) -> tuple[float, float]:
         dx = dy = 0.0
-        for spec, u, opacity, _ in (self._active_effects(t_ms) if effects is None else effects):
+        for frame in (self._active_effects(t_ms) if effects is None else effects):
+            spec, u, opacity = frame.spec, frame.progress, frame.opacity
             if spec.kind != 'shake':
                 continue
             params = spec.parameters()
             amplitude = min(3.0, spec.intensity) * opacity * (1 - u) ** 2 / 100
             phase = u * math.tau * params['cycles']
-            dx += math.sin(phase) * params['horizontal'] * amplitude
-            dy += math.cos(phase * 1.7) * params['vertical'] * amplitude
+            angle = math.radians(params['angle'])
+            x = math.sin(phase) * params['horizontal'] * amplitude
+            y = math.cos(phase * 1.7) * params['vertical'] * amplitude
+            aspect = max(1, self.rs.width) / max(1, self.rs.height)
+            dx += x * math.cos(angle) - y * math.sin(angle) / aspect
+            dy += y * math.cos(angle) + x * math.sin(angle) * aspect
         return dx, dy
 
     def _draw_effects(self, p: QPainter, w: float, h: float, t_ms: float, effects=None,
@@ -52,24 +91,33 @@ class EffectLayer:
             return
         jx = self.judge_x(w)
         bounds = QRectF(0, 0, w, h)
-        for spec, u, opacity, duration in effects:
+        for frame in effects:
+            spec, u, opacity, duration = frame.spec, frame.progress, frame.opacity, frame.duration
             kind = spec.kind
             behind = EFFECT_TYPES[kind].behind if spec.layer == 'auto' else spec.layer == 'back'
-            if kind == 'shake' or behind != behind_notes:
+            if kind in GLOBAL_EFFECTS or behind != behind_notes:
                 continue
             strength = min(3.0, spec.intensity)
             value = spec.color or '#ffffff'
             params = spec.parameters()
+            p.save()
+            p.setClipRect(bounds, Qt.IntersectClip)
+            p.setOpacity(p.opacity() * opacity)
+            animated = frame.animated
+            if animated:
+                p.translate(jx + w * animated.get('x', 0) / 100, h * (.5 + animated.get('y', 0) / 100))
+                p.rotate(animated.get('rotation', 0))
+                scale = animated.get('scale', 100) / 100
+                p.scale(scale, scale)
+                p.translate(-jx, -h * .5)
             if kind == 'flash':
                 attack = params['attack'] / 100 if 'attack' in spec.params else 1 / 14
                 a = min(1.0, u / attack) * (1.0 - u) ** 1.4 * 0.85 * strength
                 if a > 0.003:
-                    p.fillRect(bounds, paint_brush(value, bounds, t_ms, min(1.0, a) * opacity))
+                    p.fillRect(bounds, paint_brush(value, bounds, t_ms, min(1.0, a)))
+                p.restore()
                 continue
             paint = parse_paint(value)
-            p.save()
-            p.setClipRect(bounds, Qt.IntersectClip)
-            p.setOpacity(p.opacity() * opacity)
             if paint.kind == 'solid':
                 color = paint.sample(0, t_ms)
                 p.setOpacity(p.opacity() * color.alphaF())
@@ -105,7 +153,20 @@ class EffectLayer:
             effect_shapes.wave(p, jx, y, w, h, u, strength, color, params)
         elif kind == 'edge':
             effect_shapes.edge(p, w, h, u, strength, color, params, self.th.plate)
-        elif kind in ('meteor', 'prism'):
+        elif kind == 'star':
+            effect_shapes.star(p, jx, y, h, u, strength, color, params)
+        elif kind == 'arc':
+            effect_shapes.arc(p, jx, y, w, h, u, strength, color, params)
+        elif kind == 'orbit':
+            effect_shapes.orbit(p, jx, y, h, u, strength, color, params)
+        elif kind == 'crossing':
+            self._draw_stripe(p, w, h, u, strength, color, params)
+            p.translate(w, 0)
+            p.scale(-1, 1)
+            self._draw_stripe(p, w, h, u, strength, color, params)
+        elif kind in ('infuse', 'steps', 'pulse', 'grid', 'spectrum'):
+            effect_shapes.track(self, p, kind, jx, y, w, h, u, strength, color, params)
+        elif kind in ('meteor', 'prism', 'copies', 'dust'):
             effect_shapes.note_trails(self, p, w, h, self.frame_ms, u, strength, color, spec, params)
 
     def _draw_burst(self, p: QPainter, w: float, h: float, jx: float,

@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QFormLayout, QWidget
 
-from ...effect_types import EASINGS, EFFECT_TYPES, LAYERS
+from ...effect_types import EASINGS, EFFECT_TYPES, GLOBAL_EFFECTS, LAYERS, NOTE_EFFECTS
 from ...i18n import tr
 from ...theme import SHAPE_LABELS
 from ..widgets import FloatSlider, _row
@@ -20,11 +20,11 @@ class EffectControls(QWidget):
         form = QFormLayout(self)
         form.setContentsMargins(0, 4, 0, 2)
         form.setVerticalSpacing(7)
-        if spec.kind != 'shake':
+        if spec.kind not in GLOBAL_EFFECTS:
             form.addRow(tr('绘制层级'), self._choice('layer', LAYERS))
         form.addRow(tr('缓动'), self._choice('easing', EASINGS))
         form.addRow(tr('淡入 / 淡出'), _row(self._time('fade_in'), self._time('fade_out')))
-        if spec.kind in ('prism', 'meteor'):
+        if spec.kind in NOTE_EFFECTS:
             choices = {'': tr('全部音符')}
             choices.update({key: theme.styles[key].name for key in theme.active_rows()})
             if spec.note_type and spec.note_type not in choices:

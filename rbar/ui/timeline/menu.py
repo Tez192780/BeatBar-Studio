@@ -58,11 +58,14 @@ class TimelineMenu:
                 menu.addAction(self._command_text("复制", "a_copy"), self._copy)
             if self._clipboard_effects:
                 menu.addAction(self._command_text("粘贴到这里", "a_paste"), lambda: self._paste_at(pos))
-            if not menu.isEmpty():
-                menu.exec(self.mapToGlobal(pos))
+            menu.addAction(tr("批量添加特效…"), self.effectBatchRequested.emit)
+            menu.exec(self.mapToGlobal(pos))
             return
         clip_hit = self._clip_at_pos(pos)
         if clip_hit is not None:
+            if st.has_range():
+                menu.addAction(tr("批量添加特效…"), self.effectBatchRequested.emit)
+                menu.addSeparator()
             self._select_clip(clip_hit)
             menu.addAction(tr("在当前时间切分片段"), self.clipSplitRequested.emit)
             menu.addAction(tr("删除片段"), self.clipDeleteRequested.emit)
@@ -70,6 +73,7 @@ class TimelineMenu:
             return
         has_clip = bool(getattr(self, "_clipboard_has", False))
         if st.has_range():
+            menu.addAction(tr("批量添加特效…"), self.effectBatchRequested.emit)
             menu.addAction(tr("在这个区间填充音符…"),
                            lambda: self.fillRequested.emit(st.sel_t0, st.sel_t1))
             menu.addAction(tr("把区间设为循环区间"), self._range_to_loop)

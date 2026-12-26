@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from ..model import Note
@@ -108,7 +109,7 @@ class NoteLayer:
                 k = 0.0
                 if abs(dt) <= win:
                     k = 1.0 - abs(dt) / win
-                self._draw_note(p, st, x, y, r, 1.0, 1.0 + 0.14 * k, 0.22 * k)
+                self._approaching_note(p, st, n, x, y, r, h, k)
 
     def _draw_hold_note(
         self,
@@ -141,11 +142,39 @@ class NoteLayer:
         xt = jx + side * (n.end - t_ms) / 1000.0 * speed
         if max(x, xt) < x_lo or min(x, xt) > x_hi:
             return
-        self._draw_hold(p, st, x, y, r, n, t_ms, w, side, jx, h)
         js = self.th.judge
         win = max(1.0, float(js.window_ms))
         k = max(0.0, 1.0 - abs(t_ms - n.t) / win)
-        self._draw_note(p, st, x, y, r, 1.0, 1.0 + 0.14 * k, 0.22 * k)
+        self._approaching_note(p, st, n, x, y, r, h, k, w)
+
+    def _approaching_note(self, p, st, note, x, y, r, h, hit, hold_width=None):
+        alpha, scale, rotation = 1., 1., 0.
+        distance = max(0., min(1., (note.t - self.frame_ms) / max(1, 1000 * self.rs.approach_s)))
+        for frame, params in self.note_transforms:
+            spec = frame.spec
+            if spec.note_type and spec.note_type != note.type:
+                continue
+            power = spec.intensity * frame.opacity
+            if spec.kind == 'undulate':
+                offset = math.sin(distance * params['cycles'] * math.tau) * math.sin(distance * math.pi)
+                y += h * params['amplitude'] * power * offset / 100
+            elif spec.kind == 'spin':
+                rotation += params['spin'] * distance * power * self.side_of(note)
+            elif spec.kind == 'breathe':
+                tm, source = self.p.effect_clock(self.frame_ms)
+                pulse = math.exp(-5 * ((tm.beat(source) * params['cycles']) % 1))
+                scale *= 1 + pulse * params['depth'] * power / 100
+            elif spec.kind == 'vanish':
+                width = min(params['width'], params['start'])
+                faded = (distance * 100 - params['start'] + width) / width
+                alpha *= 1 - min(1., max(0., faded) * power)
+        if hold_width is not None:
+            p.save()
+            p.setOpacity(p.opacity() * alpha)
+            self._draw_hold(p, st, x, y, r, note, self.frame_ms, hold_width,
+                            self.side_of(note), self.judge_x(hold_width), h)
+            p.restore()
+        self._draw_note(p, st, x, y, r, alpha, min(5., scale) * (1.0 + .14 * hit), .22 * hit, rotation)
 
     def _morph_angle(self, st: NoteStyle, gst: NoteStyle, u: float) -> float:
         """命中→残影的过渡旋转角度。
