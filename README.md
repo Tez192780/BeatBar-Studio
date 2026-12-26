@@ -354,4 +354,4 @@ chmod +x build_app.sh && ./build_app.sh
 
 ---
 
-[开发与测试](devtools/README.md) · [检查更新](#检查更新) · [反馈问题](https://github.com/Tez192780/BeatBar-Studio/issues)
+[功能路线图](devtools/roadmap.md) · [开发与测试](devtools/README.md) · [检查更新](#检查更新) · [反馈问题](https://github.com/Tez192780/BeatBar-Studio/issues)
