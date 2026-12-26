@@ -242,13 +242,13 @@ class RenderSettings:
     stat_segments: list[StatSegment] = field(default_factory=list)
     # 可视化进度条
     progress_bar: bool = False
-    progress_w: float = 400.0             # 像素（按内容缩放）
-    progress_h: float = 40.0
+    progress_w: float = 1920.0             # 像素（按内容缩放）
+    progress_h: float = 4.0
     progress_x: float = 0.5               # 中心点，0~1
-    progress_y: float = 0.88
+    progress_y: float = 0.97
     progress_round: bool = True           # 圆角（半径 = 高度一半）
     progress_opacity: float = 0.85        # 整体透明度
-    progress_fill: str = "#5ad1ff"
+    progress_fill: str = "#ffffff"
     progress_border_w: float = 0.02       # 相对高度
     progress_border_color: str = "#ffffff"
     progress_border_alpha: float = 0.8

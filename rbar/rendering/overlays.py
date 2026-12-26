@@ -115,10 +115,10 @@ class OverlayLayer:
 
     def _draw_progress(self, p: QPainter, w: float, h: float, t_ms: float, info=None) -> None:
         rs = self.rs
-        if not getattr(rs, "progress_bar", False):
+        if not rs.progress_bar:
             return
         info = info or self.stats(t_ms)
-        mode = str(getattr(rs, "progress_mode", "beats") or "beats")
+        mode = str(rs.progress_mode or "beats")
         if mode == "time":
             frac = info["now"] / info["duration"]
         elif mode == "seg_time":
@@ -130,15 +130,15 @@ class OverlayLayer:
         frac = max(0.0, min(1.0, float(frac)))
 
         k = self.content_h(h) / 120.0          # 进度条尺寸按内容缩放
-        bw = max(4.0, float(getattr(rs, "progress_w", 400.0)) * k)
-        bh = max(2.0, float(getattr(rs, "progress_h", 40.0)) * k)
-        cx = w * max(0.0, min(1.0, float(getattr(rs, "progress_x", 0.5))))
-        cy = h * max(0.0, min(1.0, float(getattr(rs, "progress_y", 0.88))))
+        bw = max(4.0, float(rs.progress_w) * k)
+        bh = max(2.0, float(rs.progress_h) * k)
+        cx = w * max(0.0, min(1.0, float(rs.progress_x)))
+        cy = h * max(0.0, min(1.0, float(rs.progress_y)))
         rect = QRectF(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
-        radius = bh * 0.5 if bool(getattr(rs, "progress_round", True)) else 0.0
+        radius = bh * 0.5 if bool(rs.progress_round) else 0.0
 
         p.save()
-        p.setOpacity(max(0.0, min(1.0, float(getattr(rs, "progress_opacity", 0.85)))))
+        p.setOpacity(max(0.0, min(1.0, float(rs.progress_opacity))))
         # 填充
         if frac > 0.0005:
             fw = bw * frac
@@ -152,7 +152,7 @@ class OverlayLayer:
             p.setBrush(paint_brush(rs.progress_fill, fill, t_ms))
             p.drawPath(path)
         # 边框
-        border_w = max(0.0, float(getattr(rs, "progress_border_w", 0.06)) * bh)
+        border_w = max(0.0, float(rs.progress_border_w) * bh)
         if border_w > 0.05:
             outline = QPainterPath()
             if radius > 0.5:
