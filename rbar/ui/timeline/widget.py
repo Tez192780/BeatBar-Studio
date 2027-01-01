@@ -151,7 +151,7 @@ class TimelineWidget(
     def set_clips(self, items) -> None:
         """媒体片段条：items = [(MediaClip, Filmstrip|peaks|None), ...]。"""
         self._clips = list(items or [])
-        self._video_items = [(c, x) for c, x in self._clips if c.kind == "video"]
+        self._video_items = [(c, x) for c, x in self._clips if c.kind == "video" and getattr(x, "count", 0)]
         self._audio_items = [(c, x) for c, x in self._clips if c.kind == "audio"]
         self._bg = None
         self._update_min_height()
@@ -180,7 +180,7 @@ class TimelineWidget(
             self.set_spectrograms({cid: spec})
 
     def _update_min_height(self) -> None:
-        extra = (VIDEO_H if self._video_items and self.doc.state.show_video else 0)
+        extra = int(self._video_h())
         if self._audio_items:
             extra += AUDIO_WAVE_H
         if self._specs:

@@ -5,12 +5,14 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..audio import decode_audio, estimate_bpm, estimate_offset, find_ffprobe, mix_clips, spectrogram
 from ..audio.analysis import clip_onsets
 from ..model import MediaClip, Project
-from ..video import extract_filmstrip, probe_audio_stream, probe_video
+from ..video import Filmstrip, decode_frame, extract_filmstrip, probe_video
+from . import film_cache
 from .tasks import Task
 
 
@@ -23,6 +25,8 @@ FILMSTRIP_MAX_FRAMES = 3000
 
 class MediaSession(QObject):
     restored = Signal()
+    filmsChanged = Signal()
+    filmFailed = Signal(str)
     warning = Signal(str)
     missingDecoder = Signal()
     spectraReady = Signal(object)
@@ -42,6 +46,9 @@ class MediaSession(QObject):
         self._onset_cache = {}
         self._generation = 0
         self._queue = []
+        self._loading = 0
+        self._film_queue = {}
+        self.film_task = None
         self.restore_failures = []
         self.bpm_requests = {}
         self.restoring = False
@@ -52,6 +59,9 @@ class MediaSession(QObject):
         for task in self.findChildren(Task):
             task.cancel()
         self._queue.clear()
+        self._loading = 0
+        self._film_queue.clear()
+        self.film_task = None
         self.restore_failures.clear()
         self.restoring = False
         self.bpm_requests.clear()
@@ -63,33 +73,95 @@ class MediaSession(QObject):
         self.films.clear()
         self.mix_task = self.spec_task = self.onset_task = None
 
-    def remember(self, path, result):
-        samples, sr, _, film = result
+    def remember(self, path, result, ffmpeg=''):
+        samples, sr, info, film = result
         if samples is not None:
             self.sources[path] = (samples, sr)
+        if info is not None and film is None:
+            self.films.pop(path, None)
         if film is not None:
             self.films[path] = film
+            if film.pending:
+                self._film_queue[path] = (film, info, ffmpeg)
+                self._next_film()
+
+    def _next_film(self):
+        # Limit heavy background decodes to one, and finish loading the audio first.
+        if self.restoring or self.film_task or not self._film_queue:
+            return
+        path = next(iter(self._film_queue))
+        poster, info, ffmpeg = self._film_queue.pop(path)
+
+        def work(is_cancelled):
+            entry = film_cache.key(path)
+            film = extract_filmstrip(path, info, ffmpeg, target_fps=FILMSTRIP_FPS,
+                                     thumb_h=72, max_frames=FILMSTRIP_MAX_FRAMES, is_cancelled=is_cancelled)
+            film_cache.write(entry, info, film, is_cancelled)
+            return film
+
+        def ready(film):
+            self.film_task = None
+            if self.films.get(path) is poster:
+                self.films[path] = film
+                self.filmsChanged.emit()
+            self._next_film()
+
+        def failed(message):
+            logging.warning('生成胶片失败 %s：%s', path, message)
+            if self.films.get(path) is poster:
+                poster.pending = False
+                self.filmFailed.emit(os.path.basename(path))
+            ready(poster)
+
+        self.film_task = Task(work, parent=self, cancellable=True)
+        self.film_task.done.connect(ready)
+        self.film_task.failed.connect(failed)
+        self.film_task.start()
 
     @staticmethod
     def decode(path, is_video, ffmpeg, has_audio, *, is_cancelled):
-        """Probe and decode off the UI thread. None means detect the audio track."""
-        ffprobe = find_ffprobe(ffmpeg)
-        if has_audio is None:
-            has_audio = probe_audio_stream(path, ffprobe).get("has")
+        """Return playable audio plus a cache hit or actual first frame, never a dummy track."""
+        info = film = None
+        if is_video:
+            entry = film_cache.key(path)
+            cached = film_cache.read(path, entry)
+            if cached:
+                info, film = cached
+            else:
+                info = probe_video(path, find_ffprobe(ffmpeg))
+            if has_audio is None:
+                has_audio = info.has_audio
         if is_cancelled():
-            raise RuntimeError("已取消")
+            raise RuntimeError('已取消')
         with ThreadPoolExecutor(max_workers=1) as pool:
             audio = (pool.submit(decode_audio, path, ffmpeg=ffmpeg, is_cancelled=is_cancelled)
                      if has_audio else None)
-            info = film = None
-            if is_video:
-                info = probe_video(path, ffprobe)
-                film = extract_filmstrip(path, info, ffmpeg, target_fps=FILMSTRIP_FPS,
-                                         thumb_h=72, max_frames=FILMSTRIP_MAX_FRAMES,
-                                         is_cancelled=is_cancelled)
-            samples, sr = audio.result() if audio else (None, 48000)
-        if samples is not None and not samples.size:
-            raise ValueError("没有可用的音频数据")
+            if is_video and film is None and info.width and info.height:
+                try:
+                    if info.duration_ms > 3000:
+                        frame, _, _ = decode_frame(path, 0, info, 72, ffmpeg)
+                        film = Filmstrip(path, np.zeros(1), frame[None], info.width, info.height, info.duration_ms)
+                        film.pending = True
+                    else:
+                        film = extract_filmstrip(path, info, ffmpeg, target_fps=FILMSTRIP_FPS,
+                                                 thumb_h=72, max_frames=FILMSTRIP_MAX_FRAMES,
+                                                 is_cancelled=is_cancelled)
+                        film_cache.write(entry, info, film, is_cancelled)
+                except Exception as exc:
+                    if not audio or is_cancelled():
+                        raise
+                    logging.warning('无法读取视频帧，保留可用音频 %s：%s', path, exc)
+            try:
+                samples, sr = audio.result() if audio else (None, 48000)
+                if samples is not None and not samples.size:
+                    raise ValueError('没有可用的音频数据')
+            except Exception as exc:
+                if not film or is_cancelled():
+                    raise
+                logging.warning('音轨解码失败，保留视频 %s：%s', path, exc)
+                samples, sr = None, 48000
+        if samples is None and film is None:
+            raise ValueError('没有可用的音视频轨道。')
         return samples, sr, info, film
 
     def import_file(self, path, is_video, ffmpeg, done, failed):
@@ -125,28 +197,38 @@ class MediaSession(QObject):
         return gone
 
     def _restore_next(self, project, ffmpeg):
-        if not self._queue:
-            self.restoring = False
-            self.restored.emit()
-            return
         if not ffmpeg or not os.path.isfile(ffmpeg):
             self.restoring = False
             self.missingDecoder.emit()
             return
-        path, group = self._queue.pop()
+        while self._queue and self._loading < 2:
+            path, group = self._queue.pop()
+            self._loading += 1
+            self._restore_one(project, ffmpeg, path, group)
+        if not self._queue and not self._loading:
+            self.restoring = False
+            self.restored.emit()
+            self._next_film()
+
+    def _restore_one(self, project, ffmpeg, path, group):
+        video = any(c.kind == 'video' for c in group)
+        audio = any(c.kind == 'audio' and c.has_audio for c in group)
 
         def ready(result):
-            self.remember(path, result)
+            self._loading -= 1
+            self.remember(path, result, ffmpeg)
             self._fill_durations(project, path, result)
+            if (video and result[3] is None) or (audio and result[0] is None):
+                self.restore_failures.append(path)
             self._restore_next(project, ffmpeg)
 
         def failed(message):
+            self._loading -= 1
             self.restore_failures.append(path)
-            logging.warning("媒体恢复失败 %s：%s", path, message)
+            logging.warning('媒体恢复失败 %s：%s', path, message)
             self._restore_next(project, ffmpeg)
 
-        task = Task(self.decode, path, any(c.kind == "video" for c in group), ffmpeg,
-                    any(c.kind == "audio" and c.has_audio for c in group), parent=self, cancellable=True)
+        task = Task(self.decode, path, video, ffmpeg, audio, parent=self, cancellable=True)
         task.done.connect(ready)
         task.failed.connect(failed)
         task.start()
@@ -159,7 +241,7 @@ class MediaSession(QObject):
                 continue
             if clip.kind == "audio" and samples is not None:
                 duration = len(samples) * 1000.0 / sr
-            elif film is not None and film.count:
+            elif clip.kind == "video" and film is not None and film.count:
                 duration = info.duration_ms or float(film.times[-1]) + film.step_ms
             else:
                 continue
@@ -285,9 +367,14 @@ class MediaSession(QObject):
         self.spec_task.start()
         return True
 
+    def video_items(self, project):
+        # Keep offline references in the project for relinking, not as empty UI tracks.
+        return [(c, self.films[c.path]) for c in project.video_clips
+                if c.path in self.films and self.films[c.path].count and c.duration_ms > 0]
+
     def clip_items(self, project):
-        return [(c, self.films.get(c.path) if c.kind == "video" else self.peaks.get(self._keys.get(c.id)))
-                for c in project.clips]
+        return self.video_items(project) + [(c, self.peaks.get(self._keys.get(c.id)))
+                                            for c in project.audio_clips if c.id in self._keys]
 
     def prepare_mix(self, project: Project, sr: int) -> int:
         """先返回样本总数供界面排版，混音准备好后再发 mixReady。"""

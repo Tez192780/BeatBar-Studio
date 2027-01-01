@@ -18,7 +18,6 @@ from ..exporter import check_output_writable, compute_range, layout_rect, render
 from ..i18n import tr, trf
 from ..render import BarRenderer
 from ..rendering.colors import paint_brush
-from ..video import PreviewStream
 from .preview import RefFrameWidget
 from .timeline import fmt_time
 
@@ -62,7 +61,6 @@ class CompositionView(RefFrameWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.safe = self.reference = False
         self.locked = False
-        self.stream = self.stream_clip = None
         self.drag = None
         self.hover = False
         self.checker = QPixmap(24, 24)
@@ -72,28 +70,8 @@ class CompositionView(RefFrameWidget):
                 painter.fillRect(i, i, 12, 12, QColor('#303945'))
         self.set_clips([(c, editor.media.films.get(c.path)) for c in project.video_clips], editor.settings.ffmpeg)
 
-    def stop_stream(self):
-        if self.stream:
-            self.stream.close()
-            self.stream = self.stream_clip = None
-
-    def set_playhead(self, ms, playing):
-        super().set_playhead(ms, playing)
-        clip, film, source = self._active()
-        if not self.reference or not playing or clip is not self.stream_clip:
-            self.stop_stream()
-        if playing and self.reference and clip and self.stream is None and self.ffmpeg:
-            self.stream_clip = clip
-            self.stream = PreviewStream(clip.path, source, clip.source_end_ms(), film.src_w, film.src_h,
-                                        self.project.export.fps, self.ffmpeg)
-
-    def frame_image(self):
-        if self.stream:
-            clip, _, source = self._active()
-            image = self.stream.image(source)
-            if image is not None:
-                return clip, image
-        return super().frame_image()
+    def _stream_fps(self, film):
+        return self.project.export.fps if self.reference else 0
 
     def _want_precise(self):
         if self.reference:

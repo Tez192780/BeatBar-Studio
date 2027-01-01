@@ -9,7 +9,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 MODEL = {'test_editing.py', 'test_project_io.py', 'test_score.py', 'test_diagnostics.py', 'test_updater.py'}
-MEDIA = {'test_architecture.py', 'test_composition.py', 'test_export_e2e.py', 'test_storage_safety.py', 'test_workflows.py', 'smoke_test.py'}
+MEDIA = {'test_architecture.py', 'test_composition.py', 'test_media_cache.py', 'test_export_e2e.py', 'test_storage_safety.py', 'test_workflows.py', 'smoke_test.py'}
 REFERENCE = {'test_score.py', 'test_score_ui.py'}
 
 

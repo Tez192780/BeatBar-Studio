@@ -19,6 +19,7 @@ class SettingsPanel(QWidget):
 
     changed = Signal()
     customizeRequested = Signal()
+    clearCacheRequested = Signal()
 
     def __init__(self, doc: Doc, settings, parent=None):
         super().__init__(parent)
@@ -67,6 +68,10 @@ class SettingsPanel(QWidget):
         hint = QLabel("音量、试听速度和安全框仅本次有效，重启后恢复默认值。")
         hint.setWordWrap(True)
         f.addRow(hint)
+        clear = QPushButton(tr('清空视频缩略图缓存'))
+        clear.setToolTip(tr('仅删除本机缓存，不影响工程和源视频。'))
+        clear.clicked.connect(self.clearCacheRequested.emit)
+        f.addRow('', clear)
         root.addWidget(box)
 
         box2 = QGroupBox("快捷键（部分）")

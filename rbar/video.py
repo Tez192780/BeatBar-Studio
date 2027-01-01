@@ -31,6 +31,7 @@ class VideoInfo:
     width: int = 0
     height: int = 0
     fps: float = 0.0
+    has_audio: bool = False
 
 
 def probe_video(path: str, ffprobe: str = "") -> VideoInfo:
@@ -40,13 +41,17 @@ def probe_video(path: str, ffprobe: str = "") -> VideoInfo:
         return info
     try:
         out = subprocess.run(
-            [fp, "-v", "error", "-select_streams", "v:0", "-show_entries",
-             "stream=width,height,r_frame_rate,duration:stream_side_data=rotation", "-show_entries", "format=duration",
+            [fp, "-v", "error", "-show_entries",
+             "stream=codec_type,width,height,r_frame_rate,duration:stream_side_data=rotation:"
+             "stream_disposition=attached_pic:format=duration",
              "-of", "json", path],
             capture_output=True, check=True, timeout=20, creationflags=CREATE_NO_WINDOW,
         ).stdout.decode("utf-8", "ignore")
         d = json.loads(out or "{}")
-        st = (d.get("streams") or [{}])[0]
+        streams = d.get('streams') or []
+        info.has_audio = any(s.get('codec_type') == 'audio' for s in streams)
+        st = next((s for s in streams if s.get('codec_type') == 'video'
+                   and not s.get('disposition', {}).get('attached_pic')), {})
         info.width = int(st.get("width") or 0)
         info.height = int(st.get("height") or 0)
         # FFmpeg auto-rotates phone footage before its scale filter.
@@ -90,7 +95,7 @@ def probe_audio_stream(path: str, ffprobe: str = "") -> dict:
 def _thumb_size(info: VideoInfo, thumb_h: int) -> tuple[int, int]:
     src_w = max(1, info.width or 16)
     src_h = max(1, info.height or 9)
-    tw = int(round(src_w * thumb_h / src_h))
+    tw = min(1024 if thumb_h == 72 else 4096, int(round(src_w * thumb_h / src_h)))
     tw -= tw % 2
     return max(2, tw), thumb_h
 
@@ -102,6 +107,7 @@ class Filmstrip:
     def __init__(self, path: str, times: np.ndarray, frames: np.ndarray,
                  src_w: int, src_h: int, step_ms: float):
         self.path = path
+        self.pending = False
         self.times = times                  # (N,) float32 毫秒
         self.frames = frames                # (N, h, w, 4) uint8 RGBA
         self.src_w = src_w
@@ -166,12 +172,13 @@ def extract_filmstrip(
     info = info or probe_video(path, find_ffprobe(ff))
     dur_s = max(0.2, (info.duration_ms or 1000.0) / 1000.0)
     n_want = int(max(1, min(max_frames, round(dur_s * max(0.2, target_fps)))))
-    step_s = dur_s / n_want
     tw, th = _thumb_size(info, thumb_h)
+    n_want = min(n_want, max(1, (128 * 1024 ** 2) // (tw * th * 4)))
+    step_s = dur_s / n_want
     cmd = [
         ff, "-v", "error", "-nostdin", "-i", path,
         "-an", "-sn",
-        "-vf", f"fps={1.0 / step_s:.6f},scale={tw}:{th}",
+        "-vf", f"fps={1.0 / step_s:.6f},scale={tw}:{th}:flags=fast_bilinear",
         "-frames:v", str(n_want), "-f", "rawvideo", "-pix_fmt", "rgba", "-",
     ]
     frames = np.empty((n_want, th, tw, 4), dtype=np.uint8)
@@ -233,12 +240,7 @@ def decode_frame(path: str, t_ms: float, info: VideoInfo | None = None,
     if not ff:
         raise RuntimeError(f"找不到 {FFMPEG_NAME}")
     info = info or probe_video(path, find_ffprobe(ff))
-    th = height
-    src_w = max(1, info.width or 16)
-    src_h = max(1, info.height or 9)
-    tw = int(round(src_w * th / src_h))
-    tw -= tw % 2
-    tw = max(2, tw)
+    tw, th = _thumb_size(info, height)
     cmd = [
         ff, "-v", "error", "-nostdin",
         "-ss", f"{max(0.0, float(t_ms)) / 1000.0:.3f}", "-i", path,

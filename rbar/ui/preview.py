@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 from ..doc import Doc
 from ..i18n import tr
 from ..render import BarRenderer
+from ..video import PreviewStream, VideoInfo
 from ..rendering.colors import paint_brush
 
 
@@ -246,6 +247,7 @@ class RefFrameWidget(QWidget):
         super().__init__(parent)
         self.doc = doc
         self.film = None
+        self.stream = self.stream_clip = None
         self.clips: list = []          # [(MediaClip, Filmstrip|None), ...]
         self.ffmpeg = ""
         self.t_ms = 0.0
@@ -262,6 +264,7 @@ class RefFrameWidget(QWidget):
         self._timer.timeout.connect(self._want_precise)
 
     def set_clips(self, items, ffmpeg: str = "") -> None:
+        self.stop_stream()
         self.clips = list(items or [])
         self.ffmpeg = ffmpeg or self.ffmpeg
         self._timer.stop()
@@ -291,13 +294,34 @@ class RefFrameWidget(QWidget):
                 return clip, fs, self.t_ms - offset + getattr(clip, "src_start_ms", 0.0)
         return None, None, 0.0
 
+    def stop_stream(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = self.stream_clip = None
+
+    def _stream_fps(self, film):
+        return 12 if film.pending and self.isVisible() else 0
+
+    def hideEvent(self, event):  # noqa: N802
+        self.stop_stream()
+        super().hideEvent(event)
+
     def set_playhead(self, ms: float, playing: bool) -> None:
+        previous = self.t_ms
         self.t_ms = float(ms)
         self.playing = bool(playing)
         if self.playing:
             self._timer.stop()
             self._last_precise_key = -1
+            clip, fs, src = self._active()
+            fps = self._stream_fps(fs) if fs else 0
+            if not fps or clip is not self.stream_clip or ms < previous - 100 or ms > previous + 500:
+                self.stop_stream()
+            if fps and not self.stream and self.ffmpeg:
+                self.stream_clip = clip
+                self.stream = PreviewStream(clip.path, src, clip.source_end_ms(), fs.src_w, fs.src_h, fps, self.ffmpeg)
         else:
+            self.stop_stream()
             _, fs, src = self._active()
             key = (fs.path, round(src, 3)) if fs else None
             if key != self._last_precise_key:
@@ -317,9 +341,10 @@ class RefFrameWidget(QWidget):
         from ..video import decode_frame
 
         path, ffmpeg, height = fs.path, self.ffmpeg, self.precise_height
+        info = VideoInfo(path=path, width=fs.src_w, height=fs.src_h)
 
         def work():
-            arr, w, h = decode_frame(path, src_ms, None, height, ffmpeg)
+            arr, w, h = decode_frame(path, src_ms, info, height, ffmpeg)
             import numpy as np
 
             a = np.ascontiguousarray(arr)
@@ -353,6 +378,10 @@ class RefFrameWidget(QWidget):
     def frame_image(self):
         img = None
         clip, fs, src_ms = self._active()
+        if self.stream and self.stream_clip is clip:
+            image = self.stream.image(src_ms)
+            if image is not None:
+                return clip, image
         key = (fs.path, round(src_ms, 3)) if fs else None
         if key in self._precise:
             img = self._precise[key][0]

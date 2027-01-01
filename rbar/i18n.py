@@ -1499,6 +1499,10 @@ _TABLE: dict[str, tuple[str, str]] = {
     "输出不能覆盖工程或源素材": ("プロジェクトや元の素材は上書きできません。", "Choose a different file. The project and source media cannot be overwritten."),
     "确定替换已有文件？\n{path}": ("既存のファイルを置き換えますか？\n{path}", "Replace existing file?\n{path}"),
     "已导出 {frames} 帧，用时 {dur:.1f}s\n{path}{size}": ("{frames} フレームを書き出しました。所要時間 {dur:.1f}s\n{path}{size}", "Exported {frames} frames in {dur:.1f}s\n{path}{size}"),
+    "清空视频缩略图缓存": ("動画サムネイルのキャッシュを削除", "Clear video thumbnail cache"),
+    "仅删除本机缓存，不影响工程和源视频。": ("この端末のキャッシュだけを削除します。プロジェクトと元動画は変更しません。", "Only local cached thumbnails are removed. Projects and source videos are not affected."),
+    "已清空视频缩略图缓存": ("動画サムネイルのキャッシュを削除しました", "Video thumbnail cache cleared"),
+    "缩略图生成失败，保留首帧：{name}": ("サムネイル生成失敗、先頭フレームを使用：{name}", "Using the first frame because thumbnail generation failed: {name}"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

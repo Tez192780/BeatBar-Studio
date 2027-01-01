@@ -454,6 +454,7 @@ class MainWindow(QMainWindow):
         self.panel_export.stillRequested.connect(self.export_still_dialog)
         self.panel_settings.changed.connect(self.settings_changed)
         self.panel_settings.customizeRequested.connect(self.customize_shortcuts)
+        self.panel_settings.clearCacheRequested.connect(self._clear_film_cache)
         self.doc.changed.connect(self._on_document_change)
         self.doc.selectionChanged.connect(self.on_selection_changed)
         self.doc.dirtyChanged.connect(self._on_dirty)
@@ -468,6 +469,9 @@ class MainWindow(QMainWindow):
             i18n.trf("音头分析失败：{error}", error=error), 5000))
         self.media.spectraReady.connect(self._spectra_ready)
         self.media.restored.connect(self._media_restored)
+        self.media.filmsChanged.connect(self._refresh_video)
+        self.media.filmFailed.connect(lambda name: self.statusBar().showMessage(
+            i18n.trf("缩略图生成失败，保留首帧：{name}", name=name), 6000))
         self.media.missingDecoder.connect(lambda: self.statusBar().showMessage(
             i18n.tr("找不到 ffmpeg，工程里的媒体没有恢复；请在「设置」里指定 ffmpeg 后重新打开"), 9000))
         self.engine.error.connect(self._task_failed)
@@ -904,12 +908,21 @@ class MainWindow(QMainWindow):
         self.panel_settings.refresh()
         self.preview.set_safe_area(bool(on))
 
+    def _clear_film_cache(self):
+        from ..services import film_cache
+        try:
+            film_cache.clear()
+        except OSError as exc:
+            self._warn("清空视频缩略图缓存", str(exc))
+        else:
+            self.statusBar().showMessage(i18n.tr("已清空视频缩略图缓存"), 3000)
+
     def _toggle_ref(self, on: bool) -> None:
-        self.refvideo.setVisible(bool(on) and bool(self.media.films))
+        self.refvideo.setVisible(bool(on) and bool(self.media.video_items(self.doc.project)))
 
     def _toggle_film(self, on: bool) -> None:
         self.doc.state.show_video = bool(on)
-        self.timeline.update()
+        self.timeline.set_clips(self.media.clip_items(self.doc.project))
 
     def _toggle_spec(self, on: bool) -> None:
         self.doc.state.show_spectrum = bool(on)
@@ -1045,7 +1058,7 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self._warn("无法插入", str(exc))
             return
-        self.media.remember(path, res)
+        self.media.remember(path, res, self.settings.ffmpeg)
         self._rebuild_media()
         if made:
             target = next((c for c in made if c.kind == "audio"), made[0])
@@ -1055,7 +1068,6 @@ class MainWindow(QMainWindow):
         if mode == "replace":
             self.seek(0.0)
         self.settings.remember_dir(path)
-        self.refvideo.setVisible(self.a_ref.isChecked() and bool(self.media.films))
         mode_txt = {"replace": "替换并载入", "append": "追加到末尾", "insert": "插入到当前时间"}[mode]
         kind_txt = ("视频+分离音频" if is_video and samples is not None
                     else ("视频（无声）" if is_video else "音频"))
@@ -1086,10 +1098,13 @@ class MainWindow(QMainWindow):
         project.effect_audio = None
         self.panel_effect.sync()
         self.spectrum.set_audio(None, sr)
-        video = [(c, self.media.films.get(c.path)) for c in project.video_clips]
-        self.refvideo.set_clips(video, self.settings.ffmpeg)
-        self.refvideo.setVisible(self.a_ref.isChecked() and any(fs for _, fs in video))
+        self._refresh_video()
 
+    def _refresh_video(self):
+        project = self.doc.project
+        video = self.media.video_items(project)
+        self.refvideo.set_clips(video, self.settings.ffmpeg)
+        self.refvideo.setVisible(self.a_ref.isChecked() and bool(video))
         self.timeline.set_clips(self.media.clip_items(project))
 
     def _sync_onsets(self):
@@ -1601,7 +1616,7 @@ class MainWindow(QMainWindow):
         if gone:
             self.statusBar().showMessage(
                 i18n.trf("有 {n} 段媒体文件找不到了，已跳过", n=gone), 7000)
-        if not self.media.restoring and len(project.chart) == 0:
+        if not gone and not self.media.restoring and len(project.chart) == 0:
             self.statusBar().showMessage(
                 i18n.tr("空工程：先导入音频/视频"), 6000)
         self._refresh_recent()

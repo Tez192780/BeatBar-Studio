@@ -85,30 +85,21 @@ class TrackPainting:
                 if fs is not None and getattr(fs, "count", 0):
                     sw, sh = fs.thumb_w, fs.thumb_h
                     scale = (vh - 2.0) / max(1, sh)
-                    a = max(0, int((self.x_to_ms(max(GUTTER, rect.left()))
-                                    - clip.offset_ms + clip.src_start_ms)
-                                   / max(1.0, fs.step_ms)) - 1)
-                    b = min(fs.count - 1, int((self.x_to_ms(min(w, rect.right()))
-                                               - clip.offset_ms + clip.src_start_ms)
-                                              / max(1.0, fs.step_ms)) + 1)
-                    for i in range(a, b + 1):
-                        img = fs.image(i)
-                        if img is None:
-                            continue
-                        x = self.ms_to_x(clip.offset_ms + fs.time_of(i) - clip.src_start_ms)
-                        xn = (self.ms_to_x(clip.offset_ms + fs.time_of(i + 1) - clip.src_start_ms)
-                              if i + 1 < fs.count else x + fs.step_ms * self.doc.state.px_per_ms)
-                        cell = max(1.0, min(xn, rect.right()) - max(x, rect.left()))
-                        if cell <= 0.5:
-                            continue
-                        img_w = sw * scale
-                        src_x, src_w = 0.0, float(sw)
-                        if img_w > cell:
-                            src_w = sw * (cell / img_w)
-                            src_x = (sw - src_w) * 0.5
-                            img_w = cell
-                        p.drawImage(QRectF(max(x, rect.left()), rect.top(), img_w, rect.height()),
-                                    img, QRectF(src_x, 0.0, src_w, float(sh)))
+                    # Sample the visible time span, rather than decoding/drawing every
+                    # frame when zoomed out or leaving empty gaps when zoomed in.
+                    cell = max(1., sw * scale)
+                    left = max(GUTTER, rect.left())
+                    right = min(w, rect.right())
+                    x = rect.left() + int((left - rect.left()) / cell) * cell
+                    while x < right:
+                        width = min(cell, rect.right() - x)
+                        ms = clip.timeline_to_source(self.x_to_ms(x + width * .5))
+                        img = fs.image(fs.index_at(ms))
+                        if img is not None:
+                            source_width = sw * width / cell
+                            p.drawImage(QRectF(x, rect.top(), width, rect.height()), img,
+                                        QRectF((sw - source_width) / 2, 0, source_width, sh))
+                        x += cell
                 self._draw_clip_frame(p, clip, rect, QColor("#1e5a8c"), QColor("#7ec8ff"))
         # 音频轨
         ah = self._audio_h()
