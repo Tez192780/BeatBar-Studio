@@ -142,8 +142,17 @@ def clip_onsets(samples, sr, *, is_cancelled):
             return []
         lo = max(0, start - pad)
         block = samples[lo:start + step + pad]
+        # The first transient needs a preceding silent frame. Only pad actual
+        # clip boundaries, not overlapping analysis blocks inside the clip.
+        left = 1024 if lo == 0 else 0
+        right = 1024 if lo + len(block) == len(samples) else 0
+        if left or right:
+            block = np.pad(block, [(left, right)] + [(0, 0)] * (block.ndim - 1))
         for local in detect_onsets(block, sr):
-            t = local + lo * 1000 / sr
-            if start * 1000 / sr <= t < (start + step) * 1000 / sr and (not found or t - found[-1] >= 60):
+            frame = round(local * sr / 1000) + lo - left
+            if not start <= frame < min(start + step, len(samples)):
+                continue
+            t = frame * 1000 / sr
+            if not found or t - found[-1] >= 60:
                 found.append(t)
     return found

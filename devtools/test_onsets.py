@@ -27,6 +27,11 @@ class OnsetsTest(unittest.TestCase):
         np.testing.assert_allclose(times, expected, atol=3)
         self.assertEqual(clip_onsets(samples[:5000], 48000, is_cancelled=lambda: False), [])
         self.assertEqual(clip_onsets(samples, 48000, is_cancelled=lambda: True), [])
+        for shape in ((48000,), (48000, 2)):
+            cut = np.zeros(shape, dtype='f')
+            cut[0] = 1
+            cut[-480] = .9
+            np.testing.assert_allclose(clip_onsets(cut, 48000, is_cancelled=lambda: False), [0, 990], atol=3)
 
     def test_clip_move_and_session_reset(self):
         project = Project()
