@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 from ...doc import Doc
 from ...exporter import compute_range, estimate_size_mb
+from ...encoding import BAR_BITRATE, BAR_SUFFIXES
 from ...i18n import tr, trf
 from ...model import FORMATS, ExportSettings
 from ...theme import PRESETS
@@ -319,6 +320,8 @@ class ExportPanel(QWidget):
         dur = self._duration_ms()
         frames = max(1, round(dur / 1000.0 * max(1, int(ex.fps))))
         est = estimate_size_mb(f, ex.width, ex.height, frames)
+        if f in BAR_BITRATE and ex.bar_kbps:
+            est = ex.bar_kbps * dur / 8 / 1048576
         self.lbl_estimate.setText(trf(
             "预计 {dur:.1f}s · {frames} 帧 · 约 {size:.0f} MB（{w}×{h}@{fps}fps，内容不同会有差异）",
             dur=dur / 1000.0, frames=frames, size=est,
@@ -331,8 +334,7 @@ class ExportPanel(QWidget):
             if d:
                 self.ed_out.setText(d)
         else:
-            ext = {"mov_prores": "mov", "mov_qtrle": "mov", "webm_vp9": "webm",
-                   "webm_vp8": "webm", "mp4_black": "mp4"}.get(ex.fmt, "mov")
+            ext = BAR_SUFFIXES[ex.fmt].lstrip('.')
             path, _ = QFileDialog.getSaveFileName(self, tr("导出为"),
                                                   self.ed_out.text() or f"bar.{ext}",
                                                   f"*.{ext}")

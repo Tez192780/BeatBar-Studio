@@ -1815,9 +1815,14 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.panel_settings)
             return
         if not self.silent:
-            # Keep the standalone codec and filename independent from flattened MP4s.
+            # Standalone bar and composite video have independent formats and filenames.
             before = project.export.to_dict()
-            keys = ('bar_opacity',) if tight else ('width', 'height', 'bar_x', 'bar_y', 'bar_scale', 'bar_opacity')
+            keys = ('bar_opacity', 'quality', 'fps', 'video_format', 'rate_mode', 'video_crf',
+                    'video_kbps', 'audio_kbps', 'bar_kbps')
+            if not tight:
+                keys += ('width', 'height', 'bar_x', 'bar_y', 'bar_scale')
+            if not composite:
+                keys += ('fmt',)
             for key in keys:
                 setattr(project.export, key, getattr(ex, key))
             if not composite:

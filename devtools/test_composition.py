@@ -15,7 +15,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rbar.audio import find_ffmpeg, find_ffprobe
-from rbar.exporter import export_video, layout_rect, render_frame_image
+from rbar.encoding import VIDEO_FORMATS, composite_options
+from rbar.exporter import export_video, layout_rect, render_frame_image, build_command
 from rbar.model import MediaClip, Project
 from rbar.ui.export_preview import ExportPreview
 from rbar.ui.mainwindow import MainWindow
@@ -93,6 +94,63 @@ class CompositeTest(unittest.TestCase):
         self.assertFalse(alpha[:y].any())
         self.assertFalse(alpha[y+h:].any())
 
+    def test_encoding_options(self):
+        ex = self.p.export
+        ex.t_end = 800
+        ex.video_kbps, ex.audio_kbps = 1500, 128
+        for mode, fmt, codec, audio in [('bitrate', 'mkv_hevc', 'hevc', 'aac'),
+                                        ('crf', 'webm_vp9', 'vp9', 'opus'),
+                                        ('bitrate', 'mov_h264', 'h264', 'aac')]:
+            with self.subTest(fmt=fmt):
+                ex.video_format, ex.rate_mode, ex.video_crf = fmt, mode, 21
+                args = composite_options(ex)
+                self.assertIn('1500k' if mode == 'bitrate' else '21', args)
+                path = str(self.root / (fmt + VIDEO_FORMATS[fmt].suffix))
+                result = export_video(self.p, path, composite=True)
+                self.assertEqual(result.frames, 6)
+                self.assertEqual([s['codec_name'] for s in self._probe(path)], [codec, audio])
+        ex.audio_kbps = 0
+        path = str(self.root / 'silent.mov')
+        export_video(self.p, path, composite=True)
+        self.assertEqual(len(self._probe(path)), 1)
+        for fmt in ('mp4_black', 'webm_vp9', 'webm_vp8'):
+            args = build_command(fmt, 320, 180, 30, 'fast', 'out', self.ff, kbps=2200)
+            self.assertNotIn('-crf', args)
+            self.assertEqual(args[args.index('-b:v') + 1], '2200k')
+
+    def test_encoding_ui_switch_and_roundtrip(self):
+        win = MainWindow(project=self.p)
+        self.addCleanup(win.deleteLater)
+        self.addCleanup(win.shutdown)
+        frames = np.zeros((1, 90, 160, 4), dtype='uint8')
+        win.media.films[self.src] = Filmstrip(self.src, np.array([0.]), frames, 320, 180, 100.)
+        dlg = ExportPreview(win)
+        self.addCleanup(dlg.reject)
+        dlg.show()
+        self.assertTrue(dlg.encoding.isHidden())
+        dlg.more.click()
+        panel = dlg.encoding
+        panel.format.setCurrentIndex(panel.format.findData('webm_vp9'))
+        self.assertTrue(dlg.path.text().endswith('.webm'))
+        self.assertIn('Opus', panel.audio.currentText())
+        panel.rate.setCurrentIndex(panel.rate.findData('bitrate'))
+        panel.kbps.setValue(18000)
+        panel.fps.setValue(60)
+        self.assertEqual(dlg.frames, 84)
+        dlg.only.click()
+        self.assertTrue(dlg.tight)
+        self.assertFalse(panel.rate_row.isVisible())
+        panel.format.setCurrentIndex(panel.format.findData('webm_vp8'))
+        panel.rate.setCurrentIndex(panel.rate.findData('bitrate'))
+        panel.kbps.setValue(650)
+        dlg.merge.click()
+        self.assertFalse(dlg.tight)
+        self.assertEqual(panel.kbps.value(), 18000)
+        self.assertEqual(dlg.ex.bar_kbps, 650)
+        self.assertEqual(dlg.ex.video_format, 'webm_vp9')
+        self.assertEqual(dlg.ex, type(dlg.ex).from_dict(dlg.ex.to_dict()))
+        self.assertEqual(self.p.export.video_format, 'mp4_h264')
+
     def test_silent_portrait_and_protection(self):
         self.p.clips.pop()
         self.p.export.width, self.p.export.height = 180, 320
@@ -164,8 +222,12 @@ class CompositeTest(unittest.TestCase):
         self.assertFalse(dlg.composite)
         self.assertTrue(dlg.path.text().endswith('.mov'))
         self.assertFalse(view.grab().isNull())
-        dlg.crop.click()
         self.assertTrue(dlg.tight)
+        self.assertTrue(dlg.crop.isChecked())
+        dlg.strip_box.setCurrentIndex(1)
+        self.assertEqual((dlg.ex.width, dlg.ex.height), (1280, 80))
+        dlg.crop.click()
+        self.assertFalse(dlg.tight)
         dlg.merge.click()
         self.assertFalse(dlg.tight)
         self.assertEqual(layout_rect(dlg.project, 320, 180), layout)
@@ -224,6 +286,8 @@ class CompositeTest(unittest.TestCase):
         def confirm():
             dlg = app.activeModalWidget()
             calls.append((type(dlg), dlg.merge.isEnabled()))
+            calls.append(dlg.crop.isChecked())
+            dlg.crop.click()
             dlg.xpos.setValue(27)
             dlg.path.setText(str(self.root / 'alpha.mov'))
             dlg.export.click()
@@ -232,7 +296,7 @@ class CompositeTest(unittest.TestCase):
                 QTimer.singleShot(0, confirm)
                 action()
                 self.assertFalse(run.call_args.args[1])
-            self.assertEqual(calls, [(ExportPreview, False)] * 2)
+            self.assertEqual(calls, [(ExportPreview, False), True] * 2)
         restored = Project()
         restored.load_dict(p.to_dict())
         self.assertEqual(layout_rect(restored, 320, 180)[0], 27)

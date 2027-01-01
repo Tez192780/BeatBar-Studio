@@ -1503,6 +1503,15 @@ _TABLE: dict[str, tuple[str, str]] = {
     "仅删除本机缓存，不影响工程和源视频。": ("この端末のキャッシュだけを削除します。プロジェクトと元動画は変更しません。", "Only local cached thumbnails are removed. Projects and source videos are not affected."),
     "已清空视频缩略图缓存": ("動画サムネイルのキャッシュを削除しました", "Video thumbnail cache cleared"),
     "缩略图生成失败，保留首帧：{name}": ("サムネイル生成失敗、先頭フレームを使用：{name}", "Using the first frame because thumbnail generation failed: {name}"),
+    "编码设置": ("エンコード設定", "Encoding settings"),
+    "高质量": ("高品質", "High quality"),
+    "快速": ("高速", "Fast"),
+    "码率控制": ("レート制御", "Rate control"),
+    "数值越小，画质越高，文件通常越大。": ("値を小さくすると画質が上がり、通常はファイルが大きくなります。", "Lower values improve quality and usually produce larger files."),
+    "恒定质量 · CRF": ("固定品質 · CRF", "Constant quality · CRF"),
+    "目标平均码率": ("目標平均ビットレート", "Target average bitrate"),
+    "不导出音频": ("音声なし", "No audio"),
+    "无声": ("無音", "Silent"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

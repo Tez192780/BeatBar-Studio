@@ -4,6 +4,8 @@ from __future__ import annotations
 from math import ceil
 import os
 
+from .encoding import VIDEO_FORMATS
+
 
 def source_conflict(project, output):
     path = os.path.normcase(os.path.realpath(output))
@@ -65,7 +67,8 @@ def composite_inputs(project, w, h, fps, t0, total, rect):
     filters.append(''.join(video) + f'concat=n={len(video)}:v=1:a=0,settb=1/{fps},setpts=N[base]')
     filters.append(f'[base][0:v]overlay=x={x}:y={y}:format=rgb:shortest=1,format=yuv420p[out]')
 
-    for clip in project.audio_clips:
+    ex = project.export
+    for clip in (project.audio_clips if ex.audio_kbps else ()):
         start, end = max(t0, clip.offset_ms), min(t1, clip.end_ms())
         if not clip.has_audio or end <= start:
             continue
@@ -79,7 +82,7 @@ def composite_inputs(project, w, h, fps, t0, total, rect):
     if audio:
         filters.append(''.join(audio) + f'amix=inputs={len(audio)}:normalize=0,apad=whole_len={round(duration * 48000)},'
                        f'atrim=end_sample={round(duration * 48000)},asetpts=N/SR/TB[mix]')
-        maps.extend(['-map', '[mix]', '-c:a', 'aac', '-b:a', '192k'])
+        maps.extend(['-map', '[mix]', '-c:a', VIDEO_FORMATS[ex.video_format].audio, '-b:a', f'{ex.audio_kbps}k'])
     else:
         maps.append('-an')
     return inputs + ['-filter_complex', ';'.join(filters)] + maps + ['-r', str(fps), '-t', f'{duration:.9f}']

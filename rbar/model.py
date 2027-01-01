@@ -11,6 +11,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, asdict, field
 
 from .core.history import UndoStack as UndoStack  # 原导入路径兼容
+from .encoding import AUDIO_RATES, VIDEO_FORMATS
 from .effect_types import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EFFECT_TYPES, EASINGS, LAYERS
 from .keyframes import Keyframe, read_tracks
 from .storage import write_json
@@ -323,6 +324,12 @@ class ExportSettings:
     bar_y: float | None = None  # None keeps legacy top/center/bottom alignment
     bar_scale: float = 1.
     bar_opacity: float = 1.
+    video_format: str = 'mp4_h264'
+    rate_mode: str = 'auto'
+    video_crf: int = 18
+    video_kbps: int = 12000
+    audio_kbps: int = 192  # 0 = muted
+    bar_kbps: int = 0      # 0 = use the existing transparent/black preset
     output: str = ""
     open_after: bool = True
 
@@ -335,6 +342,16 @@ class ExportSettings:
         for k, v in (d or {}).items():
             if hasattr(base, k):
                 setattr(base, k, v)
+        if not isinstance(base.video_format, str) or base.video_format not in VIDEO_FORMATS:
+            base.video_format = 'mp4_h264'
+        if base.rate_mode not in ('auto', 'crf', 'bitrate'):
+            base.rate_mode = 'auto'
+        if type(base.audio_kbps) is not int or base.audio_kbps not in AUDIO_RATES:
+            base.audio_kbps = 192
+        for key, low, high in (('video_crf', 1, 51), ('video_kbps', 100, 500000), ('bar_kbps', 0, 500000)):
+            value = getattr(base, key)
+            if type(value) is not int or not low <= value <= high:
+                setattr(base, key, getattr(ExportSettings, key))
         for key, low, default in (('bar_scale', .1, 1.), ('bar_opacity', 0., 1.),
                                   ('bar_x', 0., .5), ('bar_y', 0., None)):
             value = getattr(base, key)

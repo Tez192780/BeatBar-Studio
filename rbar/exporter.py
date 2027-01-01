@@ -26,6 +26,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 
 from .audio import FFMPEG_NAME, find_ffmpeg
 from .model import Project
+from .encoding import BAR_BITRATE, composite_options, suffix
 from .composition import composite_inputs, source_conflict
 from .tasks import PipeWatch
 from .render import BarRenderer
@@ -80,7 +81,7 @@ def _permission_hint(errors: list[str], out_path: str) -> str:
 
 
 # ------------------------------------------------------------------ 命令构建
-def _quality_preset(fmt: str, quality: str) -> list[str]:
+def _quality_preset(fmt: str, quality: str, kbps: int = 0) -> list[str]:
     q = quality if quality in ("fast", "balanced", "high") else "high"
     if fmt == "mov_prores":
         qs = {"fast": 10, "balanced": 7, "high": 4}[q]
@@ -88,17 +89,23 @@ def _quality_preset(fmt: str, quality: str) -> list[str]:
                 "-alpha_bits", "8", "-vendor", "apl0", "-qscale:v", str(qs)]
     if fmt == "mov_qtrle":
         return ["-c:v", "qtrle", "-pix_fmt", "argb"]
+
+    def rate(crf):
+        if kbps and fmt in BAR_BITRATE:
+            return ['-b:v', f'{kbps}k']
+        return (['-b:v', '0'] if fmt.startswith('webm') else []) + ['-crf', str(crf)]
+
     if fmt == "webm_vp9":
         cu = {"fast": 5, "balanced": 3, "high": 2}[q]
         crf = {"fast": 36, "balanced": 30, "high": 24}[q]
         return ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0",
-                "-lag-in-frames", "0", "-b:v", "0", "-crf", str(crf), "-cpu-used", str(cu),
+                "-lag-in-frames", "0", *rate(crf), "-cpu-used", str(cu),
                 "-row-mt", "1", "-tile-columns", "2", "-deadline", "good"]
     if fmt == "webm_vp8":
         cu = {"fast": 5, "balanced": 3, "high": 1}[q]
         crf = {"fast": 16, "balanced": 12, "high": 8}[q]
         return ["-c:v", "libvpx", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0",
-                "-b:v", "0", "-crf", str(crf), "-qmin", "0", "-qmax", "50",
+                *rate(crf), "-qmin", "0", "-qmax", "50",
                 "-cpu-used", str(cu), "-deadline", "good"]
     if fmt == "png_seq":
         lvl = {"fast": 1, "balanced": 4, "high": 6}[q]
@@ -106,7 +113,7 @@ def _quality_preset(fmt: str, quality: str) -> list[str]:
     if fmt == "mp4_black":
         preset = {"fast": "veryfast", "balanced": "medium", "high": "slow"}[q]
         crf = {"fast": 20, "balanced": 17, "high": 14}[q]
-        return ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, "-crf", str(crf),
+        return ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", preset, *rate(crf),
                 "-movflags", "+faststart"]
     raise ValueError(f"未知导出格式：{fmt}")
 
@@ -141,8 +148,9 @@ def _raw_input(w, h, fps, ffmpeg):
     ]
 
 
-def build_command(fmt: str, w: int, h: int, fps: int, quality: str, out_path: str, ffmpeg: str) -> list[str]:
-    return _raw_input(w, h, fps, ffmpeg) + ["-an"] + _quality_preset(fmt, quality) + [out_path]
+def build_command(fmt: str, w: int, h: int, fps: int, quality: str, out_path: str, ffmpeg: str,
+                  *, kbps: int = 0) -> list[str]:
+    return _raw_input(w, h, fps, ffmpeg) + ["-an"] + _quality_preset(fmt, quality, kbps) + [out_path]
 
 
 # ------------------------------------------------------------------ 时间范围
@@ -317,8 +325,8 @@ def export_video(
 
     if source_conflict(project, out_path):
         raise ValueError("输出不能覆盖工程或源素材")
-    if composite and not os.fspath(out_path).lower().endswith('.mp4'):
-        raise ValueError('合成视频需要 MP4 输出路径')
+    if composite and not os.fspath(out_path).lower().endswith(suffix(ex, True)):
+        raise ValueError('合成视频的扩展名与输出格式不匹配')
     sequence = not composite and ex.fmt == "png_seq"
     problem = check_output_writable(out_path, sequence=sequence)
     if problem:
@@ -359,10 +367,10 @@ def _encode(project, out_path, ff, w, h, fps, t0, total, progress, is_cancelled,
         rect = layout_rect(project, w, h)
         inputs = composite_inputs(project, w, h, fps, t0, total, rect)
         w, h = rect[2:]
-        cmd = (_raw_input(w, h, fps, ff) + inputs + _quality_preset('mp4_black', ex.quality)
+        cmd = (_raw_input(w, h, fps, ff) + inputs + composite_options(ex)
                + ['-nostats', '-progress', 'pipe:2', out_path])
     else:
-        cmd = build_command(ex.fmt, w, h, fps, ex.quality, out_path, ff)
+        cmd = build_command(ex.fmt, w, h, fps, ex.quality, out_path, ff, kbps=ex.bar_kbps)
 
     errors: list[str] = []
 

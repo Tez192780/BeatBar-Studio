@@ -14,29 +14,27 @@ from PySide6.QtWidgets import (
 )
 
 from ..composition import source_conflict, video_spans
+from ..encoding import BAR_BITRATE, BAR_SUFFIXES, VIDEO_FORMATS, suffix
 from ..exporter import check_output_writable, compute_range, layout_rect, render_layer
 from ..i18n import tr, trf
 from ..render import BarRenderer
 from ..rendering.colors import paint_brush
+from .encoding_panel import BAR_LABELS, EncodingPanel
 from .preview import RefFrameWidget
 from .timeline import fmt_time
 
 
-EXT = {'mov_qtrle': '.mov', 'mov_prores': '.mov', 'webm_vp9': '.webm', 'webm_vp8': '.webm',
-       'mp4_black': '.mp4', 'png_seq': ''}
-
-
 def default_output(project, folder, composite=False):
     ex = project.export
-    suffix = '.mp4' if composite else EXT.get(ex.fmt, '.mov')
+    ext = suffix(ex, composite)
     if ex.output and not composite:
-        if not suffix or ex.output.lower().endswith(suffix):
+        if not ext or ex.output.lower().endswith(ext):
             return ex.output
-        return os.path.splitext(ex.output)[0] + suffix
+        return os.path.splitext(ex.output)[0] + ext
     if ex.output:
         folder = ex.output if ex.fmt == 'png_seq' else os.path.dirname(ex.output)
     name = project.path or (project.video_clips[0].path if project.video_clips else 'BeatBar')
-    return os.path.join(folder, Path(name).stem + ('_final' if composite else '_bar') + suffix)
+    return os.path.join(folder, Path(name).stem + ('_final' if composite else '_bar') + ext)
 
 
 def _fit(area, w, h):
@@ -172,7 +170,7 @@ class ExportPreview(QDialog):
         original = editor.doc.project
         self.project = copy.copy(original)
         self.ex = self.project.export = replace(original.export)
-        if self.ex.fmt not in EXT:
+        if self.ex.fmt not in BAR_SUFFIXES:
             self.ex.fmt = "mov_qtrle"
         self.ex.fps = min(240, max(1, int(self.ex.fps)))
         self.origin = editor.position_ms
@@ -185,7 +183,7 @@ class ExportPreview(QDialog):
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
         self.has_audio = False
-        self.outputs = {mode: default_output(original, editor.settings.last_dir, mode) for mode in (False, True)}
+        self.outputs = {mode: default_output(self.project, editor.settings.last_dir, mode) for mode in (False, True)}
         spans = video_spans(original, self.start, self.frames, self.ex.fps)
         clips = [c for _, _, c in spans if c is not None]
         film = editor.media.films.get(clips[0].path) if clips else None
@@ -199,6 +197,7 @@ class ExportPreview(QDialog):
         self.initial = (.5, .92, .9, 1.) if self.composite else (.5, .5, 1., 1.)
         self.tight = False
         self.full_layout = None
+        self.crop_preference = True
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 14)
         root.setSpacing(10)
@@ -224,9 +223,17 @@ class ExportPreview(QDialog):
         self.sizes = list(dict.fromkeys((max(2, w - w % 2), max(2, h - h % 2)) for w, h in sizes))
         for w, h in self.sizes:
             self.size_box.addItem(f'{w} × {h}')
-        self.tight_size = original_size if original_size[1] <= original_size[0] / 4 else (
-            original.render.width, original.render.height)
-        self.tight_size = tuple(max(2, n - n % 2) for n in self.tight_size)
+        # A crop has its own output size and never changes the full-frame layout.
+        self.strip_box = QComboBox()
+        self.strip_box.hide()
+        ratio = max(.2, original.render.width / max(1, original.render.height))
+        width = original_size[0] if original_size[1] <= original_size[0] / 4 else original.render.width
+        for w in dict.fromkeys((width, original.render.width, 1280, 1920, 2560, 3840)):
+            w = max(2, int(w) // 2 * 2)
+            h = max(2, round(w / ratio / 2) * 2)
+            if h <= 4320:
+                self.strip_box.addItem(f'{w} × {h}', (w, h))
+        self.strip_box.currentIndexChanged.connect(self._resize_canvas)
         self.crop = QCheckBox(tr('仅条带尺寸'))
         self.crop.setVisible(not self.composite)
         self.crop.setToolTip(tr('裁去画布留白，只导出条带本身。'))
@@ -234,6 +241,7 @@ class ExportPreview(QDialog):
         header.addWidget(self.crop)
         header.addWidget(QLabel(tr('画布')))
         header.addWidget(self.size_box)
+        header.addWidget(self.strip_box)
         self.safe = QCheckBox(tr('安全区'))
         self.safe.toggled.connect(self._safe)
         header.addWidget(self.safe)
@@ -282,7 +290,18 @@ class ExportPreview(QDialog):
         self.note = QLabel()
         self.note.setStyleSheet('color:#9fbed2;')
         self.note.setWordWrap(True)
-        root.addWidget(self.note)
+        settings = QHBoxLayout()
+        settings.addWidget(self.note, 1)
+        self.more = QPushButton(tr('编码设置'))
+        self.more.setCheckable(True)
+        settings.addWidget(self.more)
+        root.addLayout(settings)
+        audio = any(c.has_audio and c.offset_ms < self.end and c.end_ms() > self.start for c in original.audio_clips)
+        self.encoding = EncodingPanel(self.ex, self.composite, audio)
+        self.encoding.hide()
+        self.more.toggled.connect(self.encoding.setVisible)
+        self.encoding.changed.connect(self._encoding_changed)
+        root.addWidget(self.encoding)
         output = QHBoxLayout()
         output.addWidget(QLabel(tr('输出')))
         self.path = QLineEdit(self.outputs[self.composite])
@@ -306,6 +325,7 @@ class ExportPreview(QDialog):
         self.scale.valueChanged.connect(self._scale)
         self.opacity.valueChanged.connect(self._opacity)
         self._resize_canvas()
+        self.crop.setChecked(not self.composite)
         frame = round((self.origin - self.start) * self.ex.fps / 1000) if self.start <= self.origin < self.end else 0
         if self.composite and not any(c.offset_ms <= self.origin < c.end_ms() for c in clips):
             frame = next(i for i, _, c in video_spans(original, self.start, self.frames, self.ex.fps) if c)
@@ -316,30 +336,57 @@ class ExportPreview(QDialog):
 
     def _mode(self, composite):
         self.outputs[self.composite] = self.path.text()
+        self._pause()
+        if not self.composite:
+            self.crop_preference = self.crop.isChecked()
         self.composite = composite
-        if composite:
-            self.crop.setChecked(False)
+        self.encoding.set_mode(composite)
+        self.crop.setChecked(not composite and self.crop_preference)
         self.crop.setVisible(not composite)
         self.path.setText(self.outputs[composite])
         self._sync()
         self.view.set_playhead(self.view.t_ms, self.timer.isActive())
 
+    def _encoding_changed(self, old, new):
+        self._pause()
+        if old != new:
+            path = self.path.text().strip()
+            if path and old and new:
+                path = os.path.splitext(path)[0] + new
+            elif path and old:
+                self._previous_file = path
+                path = os.path.splitext(path)[0]
+            elif path and new:
+                previous = getattr(self, '_previous_file', '')
+                if previous and os.path.splitext(previous)[0] == path:
+                    path = os.path.splitext(previous)[0] + new
+                else:
+                    path = os.path.join(path, 'BeatBar' + new)
+            self.path.setText(path)
+        self.frames = max(1, round((self.end - self.start) * self.ex.fps / 1000))
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, self.frames - 1)
+        self.slider.blockSignals(False)
+        self._show_frame(round((self.view.t_ms - self.start) * self.ex.fps / 1000))
+        self._sync()
+
     def _crop(self, tight):
         self.tight = tight
         self.view.locked = tight
-        for field in (self.xpos, self.ypos, self.scale, self.size_box):
+        self.size_box.setVisible(not tight)
+        self.strip_box.setVisible(tight)
+        for field in (self.xpos, self.ypos, self.scale):
             field.setEnabled(not tight)
         if tight:
             self.full_layout = self.ex.bar_x, self.ex.bar_y, self.ex.bar_scale
             self.ex.bar_x, self.ex.bar_y, self.ex.bar_scale = .5, .5, 1.
-            self.ex.width, self.ex.height = self.tight_size
-            self._sync()
         else:
             self.ex.bar_x, self.ex.bar_y, self.ex.bar_scale = self.full_layout
-            self._resize_canvas()
+        self._resize_canvas()
 
     def _resize_canvas(self):
-        self.ex.width, self.ex.height = self.sizes[self.size_box.currentIndex()]
+        size = self.strip_box.currentData() if self.tight else self.sizes[self.size_box.currentIndex()]
+        self.ex.width, self.ex.height = size
         self._sync()
 
     def _safe(self, on):
@@ -361,7 +408,18 @@ class ExportPreview(QDialog):
             field.blockSignals(False)
         self.view.reference = self.composite
         self.view.update()
-        fmt = 'MP4 · H.264' if self.composite else ex.fmt.replace('_', ' ').upper()
+        fmt = VIDEO_FORMATS[ex.video_format].label if self.composite else BAR_LABELS[ex.fmt]
+        if self.composite and ex.rate_mode == 'crf':
+            fmt += f' · CRF {ex.video_crf}'
+        kbps = ex.video_kbps if self.composite and ex.rate_mode == 'bitrate' else 0
+        if not self.composite and ex.fmt in BAR_BITRATE:
+            kbps = ex.bar_kbps
+        if kbps:
+            audio = ex.audio_kbps if self.composite and self.encoding.has_audio else 0
+            size = (kbps + audio) * (self.end - self.start) / 8 / 1048576
+            fmt += f' · {kbps} kbps · ≈ {size:.1f} MiB'
+        if self.composite and (not ex.audio_kbps or not self.encoding.has_audio):
+            fmt += ' · ' + tr('无声')
         if self.tight:
             self.note.setText(f'{fmt} · {ex.width} × {ex.height} · {ex.fps} fps · ' + tr('裁去画布留白，只导出条带本身。'))
         else:
@@ -394,7 +452,10 @@ class ExportPreview(QDialog):
         self.view.update()
 
     def _reset(self):
-        self.crop.setChecked(False)
+        if self.tight:
+            self.strip_box.setCurrentIndex(0)
+            self.opacity.setValue(100)
+            return
         self.ex.bar_x, self.ex.bar_y, self.ex.bar_scale, self.ex.bar_opacity = self.initial
         self._sync()
 
@@ -421,7 +482,8 @@ class ExportPreview(QDialog):
         self.base_ms = self.view.t_ms
         self.clock.start()
         engine = self.editor.engine
-        self.has_audio = engine.samples is not None and self.base_ms < engine.duration_ms
+        self.has_audio = (engine.samples is not None and self.base_ms < engine.duration_ms
+                          and (not self.composite or bool(self.ex.audio_kbps)))
         if self.has_audio:
             engine.set_metronome(False)
             engine.play(self.base_ms)
@@ -467,7 +529,7 @@ class ExportPreview(QDialog):
 
     def _browse(self):
         self._pause()
-        ext = '.mp4' if self.composite else EXT[self.ex.fmt]
+        ext = suffix(self.ex, self.composite)
         if not ext:
             path = QFileDialog.getExistingDirectory(self, tr('选择 PNG 序列输出文件夹'), self.path.text())
         else:
@@ -479,12 +541,13 @@ class ExportPreview(QDialog):
     def accept(self):
         self._pause()
         path = self.path.text().strip()
-        ext = '.mp4' if self.composite else EXT[self.ex.fmt]
+        ext = suffix(self.ex, self.composite)
         if not path:
             self._browse()
             return
         if ext and not path.lower().endswith(ext):
-            path = path + ext
+            base, old = os.path.splitext(path)
+            path = (base if old.lower() in ('.mp4', '.webm', '.mkv', '.mov') else path) + ext
             self.path.setText(path)
         if source_conflict(self.project, path):
             QMessageBox.warning(self, tr('导出视频'), tr('输出不能覆盖工程或源素材'))
