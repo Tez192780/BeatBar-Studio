@@ -46,7 +46,6 @@ class TimelineWidget(
     duplicateRequested = Signal()         # 向后复制一份
     selectAllRequested = Signal()
     fillRequested = Signal(float, float)  # 区间填充：(t0, t1)；t1<=t0 表示“从 t0 开始”
-    loopChanged = Signal()                # 循环区间被改（同步 UI 勾选状态）
     clipSelected = Signal(str)
     clipMoveStarted = Signal()
     clipMoved = Signal()                  # 拖动结束，需要重建混音

@@ -210,8 +210,6 @@ class MainWindow(QMainWindow):
         self.slider_pos.sliderPressed.connect(lambda: setattr(self, "_dragging_pos", True))
         self.slider_pos.sliderReleased.connect(self._on_slider_released)
         self.slider_pos.sliderMoved.connect(self._on_slider_moved)
-        self.chk_loop = QCheckBox("循环")
-        self.chk_loop.toggled.connect(self._on_loop_toggle)
         self.chk_meta = QCheckBox("节拍器")
         self.chk_meta.toggled.connect(self._on_metronome)
         self.cb_rate = QComboBox()
@@ -225,7 +223,6 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.btn_home)
         lay.addWidget(self.btn_play)
         lay.addWidget(self.slider_pos, 1)
-        lay.addWidget(self.chk_loop)
         lay.addWidget(self.chk_meta)
         lay.addWidget(QLabel("速度"))
         lay.addWidget(self.cb_rate)
@@ -434,7 +431,6 @@ class MainWindow(QMainWindow):
         self.timeline.selectAllRequested.connect(self.select_all)
         self.timeline.fillRequested.connect(self.fill_range)
         self.timeline.savePatternRequested.connect(self.save_pattern)
-        self.timeline.loopChanged.connect(lambda: self.chk_loop.setChecked(True))
         self.preview.seekRequested.connect(self.seek)
         self.refvideo.seekRequested.connect(self.seek)
         self.panel_types.changed.connect(self.on_visual_changed)
@@ -641,18 +637,17 @@ class MainWindow(QMainWindow):
             self.timeline.update()
             self.preview.update()
 
-    def _push_beats(self) -> None:
-        self.engine.set_beats(tempo.beats(self.doc.project, self.engine.duration_ms))
+    def _push_beats(self, end_ms=0.) -> None:
+        self.engine.set_beats(tempo.beats(self.doc.project, end_ms or self.engine.playback_end_ms))
 
     def _sync_view_actions(self) -> None:
-        """工程/状态切换后把菜单、工具栏、循环勾选框同步到 EditorState。"""
+        """工程/状态切换后把菜单、工具栏同步到 EditorState。"""
         st = self.doc.state
         self.a_wave.setChecked(st.show_waveform)
         self.a_spec.setChecked(st.show_spectrum)
         self.a_film.setChecked(st.show_video)
         self.a_safe.setChecked(self.settings.show_safe)
         self.btn_follow.setChecked(st.follow)
-        self.chk_loop.setChecked(st.loop_on)
         self.set_tool(st.tool)
         self.spectrum.setVisible(self.a_live.isChecked())
 
@@ -770,11 +765,18 @@ class MainWindow(QMainWindow):
             pos = st.loop_a
         if self.engine.samples is not None:
             self.engine.play(pos)
+        elif self.chk_meta.isChecked() and not self.doc.project.audio_clips:
+            self._play_clicks(pos)
         else:
             self._virtual_base = pos
             self._virtual.start()
             self._virtual_active = True
             self._on_play_state(True)
+
+    def _play_clicks(self, pos):
+        end = self.engine.duration_ms or max(pos + 60000., self.timeline._total_span(), self.doc.state.loop_b)
+        self._push_beats(end)
+        self.engine.play(pos, click_end_ms=end)
 
     def pause(self) -> None:
         self.engine.pause()
@@ -791,7 +793,10 @@ class MainWindow(QMainWindow):
         if self.engine.playing:
             # position_ms() 会加回 latency_ms，这里先扣掉，避免每次 seek 越跑越偏
             raw = max(0.0, ms - self.engine.latency_ms)
-        self.engine.seek(raw)
+        if self.engine.playing and self.engine.samples is None and not self.engine.duration_ms:
+            self._play_clicks(raw)
+        else:
+            self.engine.seek(raw)
         if self._virtual_active:
             self._virtual_base = ms
             self._virtual.start()
@@ -835,14 +840,13 @@ class MainWindow(QMainWindow):
         if self.engine.duration_ms > 0:
             self.seek(self.slider_pos.value() / 1000.0 * self.engine.duration_ms)
 
-    def _on_loop_toggle(self, on: bool) -> None:
-        self.doc.state.loop_on = bool(on)
-        if not on:
-            self.doc.state.loop_armed = False
-        self.timeline.update()
-
     def _on_metronome(self, on: bool) -> None:
+        restart = self.engine.samples is None and (self._virtual_active or self.engine.playing)
+        if restart:
+            self.pause()
         self.engine.set_metronome(bool(on))
+        if restart:
+            self.play()
 
     def _on_rate(self, _i: int) -> None:
         r = float(self.cb_rate.currentData())
@@ -1086,18 +1090,14 @@ class MainWindow(QMainWindow):
         pos = self.position_ms
         st = self.doc.state
         dur = self.engine.duration_ms
-        if playing and dur > 0 and pos >= dur:
-            if st.loop_on and st.loop_b > st.loop_a:
-                self.seek(st.loop_a)
-                self.play()
-            else:
-                self.pause()
-                self.seek(dur)
-                pos = dur
-        if playing and st.loop_on and st.loop_b > st.loop_a and pos >= st.loop_b:
+        at_end = dur > 0 and pos >= dur
+        if playing and st.loop_on and st.loop_b > st.loop_a and (pos >= st.loop_b or at_end):
             self.seek(st.loop_a)
-            self.play()
             pos = st.loop_a
+        elif playing and at_end:
+            self.pause()
+            self.seek(dur)
+            pos = dur
         # 暂停且位置没变时不要每 16ms 重绘预览、做频谱 FFT（空闲 CPU 大头）
         if playing or pos != self._last_ui_pos:
             self._update_playhead(pos, force=False)
@@ -1289,7 +1289,6 @@ class MainWindow(QMainWindow):
             st.loop_b = max(pos, st.loop_a + 100.0)
             st.loop_armed = False
             st.loop_on = True
-            self.chk_loop.setChecked(True)
             self.statusBar().showMessage(
                 i18n.trf("循环区间 {a} → {b}",
                          a=fmt_time(st.loop_a), b=fmt_time(st.loop_b)), 3000)
@@ -1297,7 +1296,6 @@ class MainWindow(QMainWindow):
             # 已有循环区间：单独按 L 把终点挪到当前时间
             st.loop_b = max(pos, st.loop_a + 100.0)
             st.loop_on = True
-            self.chk_loop.setChecked(True)
             self.statusBar().showMessage(
                 i18n.trf("循环终点改为 {t}（要重设起点请先清除循环）",
                          t=fmt_time(st.loop_b)), 3000)
@@ -1306,7 +1304,6 @@ class MainWindow(QMainWindow):
             st.loop_b = pos
             st.loop_on = False
             st.loop_armed = True
-            self.chk_loop.setChecked(False)
             self.statusBar().showMessage(
                 i18n.tr("已设置循环起点，再按一次 L 设置终点"), 3000)
         self.timeline.update()
@@ -1316,7 +1313,6 @@ class MainWindow(QMainWindow):
         st.loop_on = False
         st.loop_armed = False
         st.loop_a = st.loop_b = 0.0
-        self.chk_loop.setChecked(False)
         self.timeline.update()
 
     def _on_row_changed(self, row: int) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import numpy as np
+from .mixer import mix_metronome
 from PySide6.QtCore import QIODevice, QObject, QTimer, Signal, Slot
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
@@ -17,11 +18,11 @@ class _PCMDevice(QIODevice):
     否则会把「帧数」当「字节数」，一帧 4 字节 -> 实际吐出 4 倍数据。
     """
 
-    def __init__(self, buf: np.ndarray, parent=None):
+    def __init__(self, buf: np.ndarray | None, parent=None, *, sr=48000, rate=1., frames=0, beats=()):
         super().__init__(parent)
-        self._buf = np.ascontiguousarray(buf)
-        self._data = memoryview(self._buf).cast("B")     # 扁平字节视图（零拷贝）
-        self._nbytes = len(self._data)
+        self.sr, self.rate, self.beats = sr, rate, beats
+        self._data = memoryview(np.ascontiguousarray(buf)).cast("B") if buf is not None else None
+        self._nbytes = len(self._data) if self._data is not None else frames * 4
         self._pos = 0
 
     def set_pos(self, byte_pos: int) -> None:
@@ -33,7 +34,14 @@ class _PCMDevice(QIODevice):
             return b""
         maxlen -= maxlen % 4
         end = min(self._nbytes, self._pos + maxlen)
-        chunk = bytes(self._data[self._pos:end])
+        data = self._data[self._pos:end] if self._data is not None else bytes(end - self._pos)
+        beats = self.beats
+        if beats:
+            pcm = np.frombuffer(data, dtype=np.int16).reshape(-1, 2).copy()
+            mix_metronome(pcm, self.sr, self.rate, beats, first_frame=self._pos // 4)
+            chunk = pcm.tobytes()
+        else:
+            chunk = bytes(data)
         self._pos = end
         return chunk
 
@@ -90,6 +98,7 @@ class _PlaybackWorker(QObject):
         self._auto_latency_ms = 0.0
         self._playing = False
         self.underruns = 0
+        self._beats = ()
 
     # ------------------------------------------------------------- 控制
     def _ensure_sink(self) -> QAudioSink:
@@ -129,7 +138,8 @@ class _PlaybackWorker(QObject):
         try:
             sink = self._ensure_sink()
             sink.setVolume(self._volume)
-            self._device = _PCMDevice(pcm)
+            frames = round(self._duration_ms * self._sr / (1000 * self._rate))
+            self._device = _PCMDevice(pcm, sr=self._sr, rate=self._rate, frames=frames, beats=self._beats)
             byte = int(self._seek_ms / 1000.0 * (self._sr / self._rate) * 4)
             byte -= byte % 4
             self._device.set_pos(byte)
@@ -154,6 +164,12 @@ class _PlaybackWorker(QObject):
             self.tick.emit(self._position(), time.perf_counter(), self._play_id)
         self._teardown()
         self.stateChanged.emit(False, self._play_id)
+
+    @Slot(object)
+    def set_beats(self, beats):
+        self._beats = beats
+        if self._device is not None:
+            self._device.beats = beats
 
     @Slot(float)
     def set_volume(self, v: float) -> None:

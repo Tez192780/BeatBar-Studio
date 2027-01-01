@@ -7,7 +7,7 @@ import time
 import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal
 from .decoder import DEFAULT_SR, decode_audio
-from .mixer import resample_pcm, mix_metronome
+from .mixer import resample_pcm
 from .device import _PlaybackWorker
 
 
@@ -25,6 +25,7 @@ class AudioEngine(QObject):
     error = Signal(str)
     _cmdStop = Signal()
     _cmdVolume = Signal(float)
+    _cmdBeats = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -32,7 +33,7 @@ class AudioEngine(QObject):
         self.samples: np.ndarray | None = None      # float32 (n,2)
         self.path = ""
         self.duration_ms = 0.0
-        self._pcm = np.zeros((0, 2), dtype=np.int16)   # 预渲染（含变速/节拍器）
+        self._pcm = np.zeros((0, 2), dtype=np.int16)   # 预渲染变速，节拍器在播放线程实时叠加
         self._play_id = 0
         self._pcm_task = None
         self._resume = False
@@ -41,6 +42,7 @@ class AudioEngine(QObject):
         self._beats_ms: list[float] = []
         self._volume = 0.85
         self._playing = False
+        self._play_end = 0.
         self._seek_ms = 0.0
         self._latency_ms = 0.0
         self._pos_at = 0.0
@@ -55,6 +57,7 @@ class AudioEngine(QObject):
         self._cmdPlay.connect(self._worker.start_play)
         self._cmdStop.connect(self._worker.stop_play)
         self._cmdVolume.connect(self._worker.set_volume)
+        self._cmdBeats.connect(self._worker.set_beats)
         self._worker.tick.connect(self._on_worker_tick)
         self._worker.stateChanged.connect(self._on_worker_state)
         self._worker.finished.connect(self._on_worker_finished)
@@ -118,17 +121,13 @@ class AudioEngine(QObject):
         if self.samples is None:
             return
         from ..tasks import Task
-        src, rate, sr = self.samples, self._rate, self.sr
-        beats = tuple(self._beats_ms) if self._metronome else ()
+        src, rate = self.samples, self._rate
         if self._playing:
             self.pause()
             self._resume = True
 
         def prepare(is_cancelled):
-            pcm = resample_pcm(src, rate, is_cancelled)
-            if beats and not is_cancelled():
-                mix_metronome(pcm, sr, rate, beats)
-            return pcm
+            return resample_pcm(src, rate, is_cancelled)
 
         def ready(pcm):
             self._pcm_task = None
@@ -149,22 +148,15 @@ class AudioEngine(QObject):
 
     # ------------------------------------------------------------- 设置
     def set_beats(self, beats_ms: list[float]) -> None:
-        beats = list(beats_ms)
-        if beats == self._beats_ms:      # 音符编辑通常不改节拍，避免每次全量重建 PCM
-            return
-        self._beats_ms = beats
-        if self._metronome:
-            self._rebuild()
+        beats = sorted(set(beats_ms))  # adjacent clips may share one grid line
+        if beats != self._beats_ms:
+            self._beats_ms = beats
+            if self._metronome:
+                self._cmdBeats.emit(tuple(beats))
 
     def set_metronome(self, on: bool) -> None:
-        if on == self._metronome:
-            return
         self._metronome = bool(on)
-        was = self._playing
-        pos = self.position_ms()
-        self._rebuild()
-        if was:
-            self.play(pos)
+        self._cmdBeats.emit(tuple(self._beats_ms) if on else ())
 
     def set_rate(self, rate: float) -> None:
         rate = max(0.25, min(2.0, float(rate)))
@@ -175,7 +167,7 @@ class AudioEngine(QObject):
         self._rate = rate
         self._rebuild()
         if was:
-            self.play(pos)
+            self.play(pos, click_end_ms=self._play_end)
 
     @property
     def rate(self) -> float:
@@ -199,27 +191,33 @@ class AudioEngine(QObject):
         return self._resume
 
     @property
+    def playback_end_ms(self) -> float:
+        return self._play_end if self._playing else self.duration_ms
+
+    @property
     def playing(self) -> bool:
         return self._playing
 
-    def play(self, start_ms: float | None = None) -> None:
+    def play(self, start_ms: float | None = None, *, click_end_ms=0.) -> None:
         """开始播放。
 
         真正持有 QAudioSink 的是一根独立线程里的 worker ——
         Windows 音频后端会周期性占用「创建它的那条线程」，放在主线程里
         界面每隔几秒就会被它顶一下（实测 30~180ms），所以必须挪出去。
         """
+        click_only = self.samples is None and self._metronome and click_end_ms > 0
+        self._play_end = click_end_ms if click_only else self.duration_ms
         if start_ms is not None:
-            self._seek_ms = max(0.0, min(self.duration_ms, float(start_ms)))
-        if self._pcm.shape[0] == 0:
+            self._seek_ms = max(0.0, min(self._play_end, float(start_ms)))
+        if not click_only and self._pcm.shape[0] == 0:
             self._resume = self._pcm_task is not None
             return
         self._playing = True
         self._pos_at = self._seek_ms
         self._pos_clock = time.perf_counter()
         self._play_id += 1
-        self._cmdPlay.emit(self._pcm, float(self._seek_ms), float(self._rate),
-                            float(self.duration_ms), int(self.sr), float(self._volume), self._play_id)
+        self._cmdPlay.emit(None if click_only else self._pcm, float(self._seek_ms), float(self._rate),
+                            float(self._play_end), int(self.sr), float(self._volume), self._play_id)
         self.stateChanged.emit(True)
 
     def pause(self) -> None:
@@ -248,7 +246,7 @@ class AudioEngine(QObject):
     def seek(self, ms: float) -> None:
         ms = max(0.0, float(ms))
         if self._playing:
-            self.play(ms)
+            self.play(ms, click_end_ms=self._play_end)
         else:
             self._seek_ms = ms
 
@@ -257,8 +255,8 @@ class AudioEngine(QObject):
         if not self._playing:
             return self._seek_ms
         pos = self._pos_at + (time.perf_counter() - self._pos_clock) * 1000.0 * self._rate
-        if pos >= self.duration_ms:
-            return self.duration_ms
+        if pos >= self._play_end:
+            return self._play_end
         return max(0.0, pos)
 
     # ------------------------------------------------------- worker 回调
@@ -282,7 +280,7 @@ class AudioEngine(QObject):
     def _on_worker_finished(self, play_id: int) -> None:
         if play_id != self._play_id:
             return
-        self._seek_ms = self.duration_ms
+        self._seek_ms = self._play_end
         self._playing = False
         self.stateChanged.emit(False)
         self.finished.emit()

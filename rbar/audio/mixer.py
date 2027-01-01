@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from functools import lru_cache
+
 import numpy as np
 from .waveform import peaks
 
@@ -49,20 +52,29 @@ def resample_pcm(src, rate, is_cancelled=None, block=131072):
     return pcm
 
 
-def mix_metronome(pcm, sr, rate, beats) -> None:
-    sr = sr / max(0.01, rate)
-    dur = int(sr * 0.012)
-    t = np.arange(dur, dtype=np.float32) / sr
-    env = np.exp(-t * 320.0).astype(np.float32)
-    click_hi = (np.sin(2 * np.pi * 1600.0 * t) * env * 0.5 * 32767).astype(np.int16)
-    click_lo = (np.sin(2 * np.pi * 1000.0 * t) * env * 0.34 * 32767).astype(np.int16)
-    n = pcm.shape[0]
-    for i, ms in enumerate(beats):
-        pos = int(ms / 1000.0 * sr)
-        if pos < 0 or pos >= n:
+@lru_cache(maxsize=8)
+def _clicks(sr):
+    # Synthesize at the output sample rate. Changing playback speed only moves the attacks.
+    t = np.arange(round(sr * .038), dtype=np.float32) / sr
+    envelope = np.exp(-t * 120.) * (1. - np.exp(-t * 4000.))
+    return tuple((np.sin(2 * np.pi * hz * t) * envelope * gain * 32767).astype(np.int32)
+                 for hz, gain in ((1760, .80), (1190, .63)))
+
+
+def mix_metronome(pcm, sr, rate, beats, *, first_frame=0) -> None:
+    """Mix only the intersection with this output buffer, including tails after a seek."""
+    if not beats or not len(pcm):
+        return
+    hi, lo = _clicks(sr)
+    frames_per_ms = sr / (1000 * max(.01, rate))
+    first = bisect_left(beats, (first_frame - len(hi)) / frames_per_ms)
+    for i in range(first, len(beats)):
+        pos = round(beats[i] * frames_per_ms) - first_frame
+        if pos >= len(pcm):
+            break
+        start, end = max(0, pos), min(len(pcm), pos + len(hi))
+        if end <= start:
             continue
-        end = min(n, pos + dur)
-        click = click_hi if i % 4 == 0 else click_lo
-        seg = pcm[pos:end].astype(np.int32)
-        seg += click[: end - pos, None]
-        pcm[pos:end] = np.clip(seg, -32768, 32767).astype(np.int16)
+        click = hi if i % 4 == 0 else lo
+        mixed = pcm[start:end].astype(np.int32) + click[start - pos:end - pos, None]
+        pcm[start:end] = np.clip(mixed, -32768, 32767)

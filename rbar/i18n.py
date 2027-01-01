@@ -758,9 +758,9 @@ _TABLE: dict[str, tuple[str, str]] = {
     "把整首曲子设为同一个 BPM：": ("曲全体を同じ BPM にします：", "Set the whole song to one BPM:"),
     # ------------------------------------------------- 时间轴绘制 / 状态
     "循环 {dur:.2f}s": ("リピート {dur:.2f}s", "Loop {dur:.2f}s"),
-    "循环区间：{a} → {b}（播放菜单或循环勾选框可取消）": (
-        "リピート範囲：{a} → {b}（再生メニューまたはチェックで解除）",
-        "Loop range: {a} → {b} (clear from Playback menu or the checkbox)"),
+    "循环区间：{a} → {b}（可从播放菜单取消）": (
+        "リピート範囲：{a} → {b}（再生メニューで解除）",
+        "Loop range: {a} → {b} (clear from Playback menu)"),
     "已清除循环区间": ("リピート範囲を解除しました", "Loop range cleared"),
     "框选区间：拖动确定范围（右键可填充/设为循环）": (
         "範囲選択：ドラッグで決定（右クリックで配置/リピート設定）",

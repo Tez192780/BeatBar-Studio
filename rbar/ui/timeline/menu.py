@@ -21,9 +21,8 @@ class TimelineMenu:
         st.loop_armed = False
         st.clear_range()          # 区间已经变成循环区间，别再叠一层高亮
         self.statusMessage.emit(trf(
-            "循环区间：{a} → {b}（播放菜单或循环勾选框可取消）",
+            "循环区间：{a} → {b}（可从播放菜单取消）",
             a=fmt_time(st.loop_a), b=fmt_time(st.loop_b)))
-        self.loopChanged.emit()
         self.update()
 
     def _clear_loop(self) -> None:
@@ -32,7 +31,6 @@ class TimelineMenu:
         st.loop_armed = False
         st.loop_a = st.loop_b = 0.0
         self.statusMessage.emit(tr("已清除循环区间"))
-        self.loopChanged.emit()
         self.update()
 
     def _clear_range(self) -> None:
