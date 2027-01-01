@@ -110,7 +110,10 @@ def load(path) -> Pattern:
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise PatternLimit()
-    data = json.loads(raw.decode('utf-8-sig'))
+    return read_pattern(json.loads(raw.decode('utf-8-sig')))
+
+
+def read_pattern(data) -> Pattern:
     if not isinstance(data, dict) or data.get('app') != 'rbar-pattern' or data.get('version') != 1:
         raise ValueError('Invalid pattern format')
     beats = float(data['beats'])

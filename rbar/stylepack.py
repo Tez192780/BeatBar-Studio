@@ -52,6 +52,10 @@ def load_pack(path: str, *, target: Project | None = None) -> tuple[Theme, Rende
     """读取样式包，返回 (theme, render, 名称)。格式不对时抛 ValueError。"""
     with open(path, "r", encoding="utf-8") as f:
         d = json.load(f)
+    return read_pack(d, target=target, fallback=os.path.basename(path))
+
+
+def read_pack(d, *, target=None, fallback=''):
     if not isinstance(d, dict):
         raise ValueError("样式包格式不正确")
     if d.get("app") not in (STYLE_APP, None):
@@ -83,4 +87,4 @@ def load_pack(path: str, *, target: Project | None = None) -> tuple[Theme, Rende
         render = RenderSettings.from_dict(render_d if isinstance(render_d, dict) else {})
     else:
         raise ValueError("不支持的样式包类型")
-    return theme, render, str(d.get("name") or os.path.basename(path))
+    return theme, render, str(d.get("name") or fallback)

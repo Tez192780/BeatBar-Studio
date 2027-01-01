@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from ..core import patterns
 from ..i18n import tr, trf
 from ..settings import _config_dir
+from ..services.extensions import library
 from .audition import AuditionButton
 from .widgets import _row
 
@@ -106,6 +107,8 @@ class PatternDialog(QDialog):
             self.source.addItem(tr(name), pattern)
         for path in sorted(_folder().glob('*.rbarpattern')):
             self._add_path(path)
+        for name, pattern in library('pattern'):
+            self.source.addItem(name, pattern)
         files = QPushButton(tr('文件'))
         menu = QMenu(files)
         menu.addAction(tr('载入模式…'), self._open)

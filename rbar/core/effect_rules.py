@@ -143,6 +143,10 @@ def save_group(path, cues):
 
 def load_group(path):
     data = json.loads(Path(path).read_text('utf-8-sig'))
+    return read_group(data)
+
+
+def read_group(data):
     if not isinstance(data, dict) or data.get('app') != 'rbar-effect':
         raise ValueError('Invalid preset')
     if data.get('version') == 1:

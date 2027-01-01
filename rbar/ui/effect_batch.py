@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from ..core.effect_rules import Rule, TooManyEffects, generate, load_group, presets
 from ..core.effects import copy_selected
 from ..i18n import tr, trf
+from ..services.extensions import library
 from ..model import EFFECT_KINDS, EffectCue, EffectSpec
 from .widgets import _row
 
@@ -44,6 +45,7 @@ class EffectBatchDialog(QDialog):
         self.added = []
         self.custom = None
         self.groups = presets()
+        self.groups.update(library('effects'))
         state = doc.state
         self.setWindowTitle(tr('批量添加特效'))
         self.setMinimumWidth(475)

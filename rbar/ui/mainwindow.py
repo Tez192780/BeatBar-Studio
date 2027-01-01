@@ -51,6 +51,7 @@ from ..updater import PAGE as RELEASES_PAGE
 from .assist_dialog import AssistDialog
 from .difficulty_dialog import DifficultyDialog
 from .effect_batch import EffectBatchDialog
+from .extension_dialog import ExtensionDialog
 from .export_preview import ExportPreview, default_output
 from .inspector_dialog import InspectorDialog
 from .keyframe_dialog import AutomationDialog
@@ -275,6 +276,7 @@ class MainWindow(QMainWindow):
         m_file.addAction(act("渲染队列…", self.show_queue))
         m_file.addAction(a_still)
         m_file.addSeparator()
+        m_file.addAction(act("资源扩展包…", self.manage_extensions))
         m_file.addAction(a_style_in)
         m_file.addAction(a_style_out)
         m_file.addSeparator()
@@ -1673,6 +1675,12 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             i18n.trf("工程已就绪：{n} 段媒体 / {sec:.1f}s",
                      n=len(self.doc.project.clips), sec=self._video_len() / 1000.0), 6000)
+
+    def manage_extensions(self):
+        self._pause_for_batch()
+        dialog = ExtensionDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def manage_resources(self):
         if self._media_busy or self.media.restoring:
