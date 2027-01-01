@@ -53,6 +53,7 @@ class TimelineWidget(
     clipSplitRequested = Signal()
     clipDeleteRequested = Signal()
     effectBatchRequested = Signal()
+    savePatternRequested = Signal()
     effectDragStarted = Signal()
     effectPreviewChanged = Signal()
     effectSelected = Signal(int)          # 选中特效点的序号（-1 = 无）

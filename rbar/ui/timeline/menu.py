@@ -47,6 +47,8 @@ class TimelineMenu:
         chart = self.doc.project.chart
         st = self.doc.state
         menu = QMenu(self)
+        if st.has_range():
+            menu.addAction(tr("保存为节奏模式…"), self.savePatternRequested.emit)
         if self.is_fx_row(pos.y()) and pos.x() >= GUTTER:
             i, j, _ = self._fx_target(pos)
             if i >= 0 and not st.effect_selected(i, j):

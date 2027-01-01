@@ -37,7 +37,7 @@ from .. import APP_NAME, __version__
 from .. import i18n
 from .. import shortcuts, stylepack
 from ..audio import DEFAULT_SR, AudioEngine, FFMPEG_NAME
-from ..core import clips, effects, notes, tempo
+from ..core import clips, effects, notes, patterns, tempo
 from ..doc import Doc
 from ..exporter import (check_output_writable, compute_range, estimate_size_mb,
                         export_still)
@@ -49,6 +49,7 @@ from ..services.projects import ProjectStore
 from ..tasks import Task
 from ..updater import PAGE as RELEASES_PAGE
 from .effect_batch import EffectBatchDialog
+from .pattern_dialog import PatternDialog, save_range
 from .dialogs import BpmSegmentDialog, FillRangeDialog, TapTempoDialog
 from .panels import (ChartPanel, EffectPanel, ExportPanel, HistoryPanel,
                      NoteTypePanel, SettingsPanel, StatsPanel, StylePanel)
@@ -349,6 +350,7 @@ class MainWindow(QMainWindow):
         m_tool = self.menuBar().addMenu("工具")
         m_tool.addAction(act("区间批量填充音符…", lambda: self.fill_range()))
         m_tool.addAction(act("批量添加特效…", self.batch_effects))
+        m_tool.addAction(act("节奏模式库…", self.pattern_library))
         m_tool.addAction(act("Tap 测速…", self.tap_tempo_dialog))
         m_tool.addAction(act("自动检测 BPM…", self.auto_bpm))
         m_tool.addAction(act("在当前时间插入 BPM 段…", lambda: self.add_bpm_segment_at(self.position_ms)))
@@ -429,6 +431,7 @@ class MainWindow(QMainWindow):
         self.timeline.duplicateRequested.connect(self.duplicate_forward)
         self.timeline.selectAllRequested.connect(self.select_all)
         self.timeline.fillRequested.connect(self.fill_range)
+        self.timeline.savePatternRequested.connect(self.save_pattern)
         self.timeline.loopChanged.connect(lambda: self.chk_loop.setChecked(True))
         self.preview.seekRequested.connect(self.seek)
         self.refvideo.seekRequested.connect(self.seek)
@@ -512,11 +515,28 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 i18n.trf("已选中片段：{name}（无音频）", name=c.label), 3000)
 
-    # --------------------------------------------------------- 特效轨
-    def batch_effects(self) -> None:
+    # --------------------------------------------------------- 批量操作
+    def _pause_for_batch(self) -> None:
         self.pause()
         self.panel_effect.loop_button.setChecked(False)
         self.panel_effect.finish_edit()
+
+    def save_pattern(self) -> None:
+        self._pause_for_batch()
+        path = save_range(self, self.doc)
+        if path:
+            self.statusBar().showMessage(i18n.trf('已保存节奏模式：{name}', name=path.stem), 3000)
+
+    def pattern_library(self) -> None:
+        self._pause_for_batch()
+        dialog = PatternDialog(self.doc, self.position_ms, self.engine, self.settings.volume, self)
+        if dialog.exec() == QDialog.Accepted and dialog.placement:
+            patterns.insert(self.doc, dialog.placement)
+            self.seek(dialog.placement.start)
+        dialog.deleteLater()
+
+    def batch_effects(self) -> None:
+        self._pause_for_batch()
         dialog = EffectBatchDialog(self.doc, self.position_ms, self)
         if dialog.exec() == QDialog.Accepted and dialog.added:
             effects.insert_cues(self.doc, dialog.added, "批量添加特效")
