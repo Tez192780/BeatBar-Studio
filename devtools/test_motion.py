@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 from rbar.model import Project, Note
 from rbar.motion import KINDS, Motion
@@ -43,6 +44,33 @@ class MotionTest(unittest.TestCase):
         self.assertGreater(img.pixelColor(20, 640).alpha(), 100)
         self.assertGreater(img.pixelColor(60, 640).alpha(), 100)
         self.assertEqual(p.render, type(p.render).from_dict(p.render.to_dict()))
+
+    def test_appearance_entry(self):
+        win = MainWindow()
+        try:
+            win.tabs.setCurrentWidget(win.panel_style)
+            win.show()
+            app.processEvents()
+            button = win.panel_style.btn_motion
+            self.assertTrue(button.isVisible())
+            self.assertLess(button.y(), win.panel_style.box_seg.y())
+            self.assertFalse(any(action.text() == button.text() for menu in win.menuBar().actions()
+                                 if menu.menu() for action in menu.menu().actions()))
+            opened = []
+
+            def dismiss():
+                dialog = app.activeModalWidget()
+                opened.append(type(dialog))
+                if dialog:
+                    dialog.reject()
+
+            QTimer.singleShot(0, dismiss)
+            button.click()
+            self.assertEqual(opened, [MotionDialog])
+            self.assertFalse(win.doc.dirty)
+        finally:
+            win.shutdown()
+            win.deleteLater()
 
     def test_dialog_and_undo(self):
         p = Project()

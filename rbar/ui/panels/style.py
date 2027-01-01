@@ -22,6 +22,7 @@ class StylePanel(QWidget):
     changed = Signal()
     seekRequested = Signal(float)
     saveStyleRequested = Signal()
+    motionRequested = Signal()
 
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
@@ -41,6 +42,10 @@ class StylePanel(QWidget):
         self.cb_preset.currentIndexChanged.connect(self._apply_preset)
         fp.addWidget(self.cb_preset)
         root.addWidget(boxp)
+
+        self.btn_motion = QPushButton(tr("音符运动路径…"))
+        self.btn_motion.clicked.connect(self.motionRequested.emit)
+        root.addWidget(self.btn_motion)
 
         pl = self.doc.project.theme.plate
         box1 = QGroupBox("底板")
@@ -403,10 +408,8 @@ class StylePanel(QWidget):
         rowio.addWidget(self.b_seg_exp)
         rowio.addWidget(self.b_seg_imp)
         v2d.addLayout(rowio)
-        root.addWidget(box2d)
-        # 把「判定区分段」提到表单最上面：选段/找时间不用滚到底
-        root.removeWidget(box2d)
-        root.insertWidget(1, box2d)
+        # 常用入口排在长表单之前，不必滚动查找。
+        root.insertWidget(root.indexOf(self.btn_motion) + 1, box2d)
         self.box_seg = box2d
 
         gs = self.doc.project.theme.ghost
