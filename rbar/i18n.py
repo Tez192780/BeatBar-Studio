@@ -438,9 +438,9 @@ _TABLE: dict[str, tuple[str, str]] = {
     "取消": ("キャンセル", "Cancel"),
     "确定": ("OK", "OK"),
     # ------------------------------------------------------------ 动态文案
-    "就绪：拖入音频 → 打点 → 导出透明视频": (
-        "準備完了：音声をドロップ → 打点 → 透過動画を書き出し",
-        "Ready: drop media → tap notes → export transparent video"),
+    "就绪：拖入音频 → 打点 → 导出视频": (
+        "準備完了：音声をドロップ → 打点 → 動画を書き出し",
+        "Ready: drop media → tap notes → export video"),
     "空工程：先导入音频/视频": (
         "空のプロジェクト：音声/動画を読み込んでください",
         "Empty project: import media first"),
@@ -849,15 +849,6 @@ _TABLE: dict[str, tuple[str, str]] = {
         "Estimated BPM: {bpm:.2f} (confidence {conf:.0f}%)\n"
         "Suggested offset: {off:.1f} ms\n\n"
         "“Yes” = use this BPM for the whole song\n“No” = insert a segment at the current time"),
-    "格式：{fmt}\n尺寸：{w}×{h} @ {fps}fps（{ss}× 超采样）\n"
-    "帧数：{frames}（{dur}）\n预计体积：约 {size:.0f} MB（内容不同会有变化）\n"
-    "预计用时：{time}\n\n开始导出？": (
-        "形式：{fmt}\nサイズ：{w}×{h} @ {fps}fps（{ss}× スーパーサンプリング）\n"
-        "フレーム数：{frames}（{dur}）\n推定容量：約 {size:.0f} MB（内容により変動）\n"
-        "推定時間：{time}\n\n書き出しますか？",
-        "Format: {fmt}\nSize: {w}×{h} @ {fps}fps ({ss}× supersampling)\n"
-        "Frames: {frames} ({dur})\nEstimated size: ~{size:.0f} MB (varies with content)\n"
-        "Estimated time: {time}\n\nStart export?"),
     "要导入的{kind}：{name}": ("読み込む{kind}：{name}", "Import {kind}: {name}"),
     "时间轴上已有 {n} 段媒体（总长 {sec:.1f}s）。\n\n"
     "· 追加：接在最后一段之后（保持现有内容）\n"
@@ -887,12 +878,6 @@ _TABLE: dict[str, tuple[str, str]] = {
         "Exporting… {done}/{total} frames, ~{eta:.0f}s left"),
     "导出完成：{path}": ("書き出し完了：{path}", "Export finished: {path}"),
     "\n文件大小：{size:.1f} MB": ("\nファイルサイズ：{size:.1f} MB", "\nFile size: {size:.1f} MB"),
-    "已导出 {frames} 帧，用时 {dur:.1f}s\n{path}{size}\n\n"
-    "导入剪辑软件后，把它放在原视频上层即可（透明通道已带）。": (
-        "{frames} フレームを書き出しました（{dur:.1f}s）\n{path}{size}\n\n"
-        "編集ソフトで元動画の上に置いてください（透過済み）。",
-        "Exported {frames} frames in {dur:.1f}s\n{path}{size}\n\n"
-        "Put it above the original video in your editor (alpha included)."),
     "已设置循环起点，再按一次 L 设置终点": (
         "リピート開始を設定。もう一度 L で終了を設定します",
         "Loop start set; press L again to set the end"),
@@ -1500,6 +1485,20 @@ _TABLE: dict[str, tuple[str, str]] = {
     "峰值 {n} s · {hz:.2f} Hz": ("ピーク {n} s · {hz:.2f} Hz", "Peak {n} s · {hz:.2f} Hz"),
     "{start} → {end} · 实际 {seconds:.2f} 秒": ("{start} → {end} · 実際 {seconds:.2f} 秒", "{start} → {end} · Actual span {seconds:.2f} s"),
     "橙线：{name}": ("橙線：{name}", "Orange: {name}"),
+    "导出视频…": ("動画を書き出す…", "Export video…"),
+    "仅条带尺寸": ("バーのサイズのみ", "Crop to bar"),
+    "裁去画布留白，只导出条带本身。": ("余白を切り取り、バーのみを書き出します。", "Remove canvas margins and export the strip itself."),
+    "成品预览": ("仕上がりプレビュー", "Export preview"),
+    "仅导出 BeatBar": ("BeatBar のみ", "BeatBar only"),
+    "合成视频": ("動画と合成", "Composite video"),
+    "导出范围内需要有已加载的视频。": ("書き出し範囲に読み込み済みの動画が必要です。", "Load video within the export range to enable compositing."),
+    "画布": ("キャンバス", "Canvas"),
+    "安全区": ("セーフエリア", "Safe area"),
+    "全屏": ("全画面", "Full screen"),
+    "{fmt} · {fps} fps · {frames} 帧 · 拖动条带定位，滚轮缩放。": ("{fmt} · {fps} fps · {frames} フレーム · ドラッグで移動、ホイールで拡縮。", "{fmt} · {fps} fps · {frames} frames · Drag the bar to move it, scroll to resize."),
+    "输出不能覆盖工程或源素材": ("プロジェクトや元の素材は上書きできません。", "Choose a different file. The project and source media cannot be overwritten."),
+    "确定替换已有文件？\n{path}": ("既存のファイルを置き換えますか？\n{path}", "Replace existing file?\n{path}"),
+    "已导出 {frames} 帧，用时 {dur:.1f}s\n{path}{size}": ("{frames} フレームを書き出しました。所要時間 {dur:.1f}s\n{path}{size}", "Exported {frames} frames in {dur:.1f}s\n{path}{size}"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

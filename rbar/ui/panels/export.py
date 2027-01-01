@@ -113,6 +113,7 @@ class ExportPanel(QWidget):
         self.cb_valign.addItem(tr("居中"), "center")
         self.cb_valign.addItem(tr("靠上"), "top")
         self.cb_valign.addItem(tr("靠下"), "bottom")
+        self.cb_valign.addItem(tr("自定义"), "custom")
         self.cb_valign.setToolTip(tr("导出整帧（比如 1920×1080）时，条带放在画面的哪个位置"))
         self.cb_valign.currentIndexChanged.connect(self._apply)
         f2.addRow(tr("尺寸预设"), self.cb_size)
@@ -263,7 +264,7 @@ class ExportPanel(QWidget):
         self._update_size_enabled()
         i = self.cb_ss.findData(int(ex.supersample))
         self.cb_ss.setCurrentIndex(max(0, i))
-        i = self.cb_valign.findData(ex.bar_valign)
+        i = self.cb_valign.findData("custom" if ex.bar_y is not None else ex.bar_valign)
         self.cb_valign.setCurrentIndex(max(0, i))
         i = self.cb_range.findData(ex.range_mode)
         self.cb_range.setCurrentIndex(max(0, i))
@@ -356,7 +357,12 @@ class ExportPanel(QWidget):
         else:
             ex.width, ex.height = int(self.sp_w.value()), int(self.sp_h.value())
         ex.supersample = int(self.cb_ss.currentData())
-        ex.bar_valign = self.cb_valign.currentData()
+        if self.cb_valign.currentData() == 'custom':
+            if ex.bar_y is None:
+                ex.bar_y = {'top': 0., 'bottom': 1.}.get(ex.bar_valign, .5)
+        else:
+            ex.bar_valign = self.cb_valign.currentData()
+            ex.bar_y = None
         ex.range_mode = self.cb_range.currentData()
         ex.t_start = float(self.sp_start.value())
         ex.t_end = float(self.sp_end.value())

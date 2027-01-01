@@ -9,6 +9,7 @@ import logging
 from collections import deque
 import json
 import os
+from queue import Empty, Full, Queue
 import subprocess
 import threading
 from dataclasses import dataclass
@@ -40,7 +41,7 @@ def probe_video(path: str, ffprobe: str = "") -> VideoInfo:
     try:
         out = subprocess.run(
             [fp, "-v", "error", "-select_streams", "v:0", "-show_entries",
-             "stream=width,height,r_frame_rate,duration", "-show_entries", "format=duration",
+             "stream=width,height,r_frame_rate,duration:stream_side_data=rotation", "-show_entries", "format=duration",
              "-of", "json", path],
             capture_output=True, check=True, timeout=20, creationflags=CREATE_NO_WINDOW,
         ).stdout.decode("utf-8", "ignore")
@@ -48,6 +49,9 @@ def probe_video(path: str, ffprobe: str = "") -> VideoInfo:
         st = (d.get("streams") or [{}])[0]
         info.width = int(st.get("width") or 0)
         info.height = int(st.get("height") or 0)
+        # FFmpeg auto-rotates phone footage before its scale filter.
+        if any(abs(int(item.get('rotation', 0))) % 180 == 90 for item in st.get('side_data_list', [])):
+            info.width, info.height = info.height, info.width
         fr = str(st.get("r_frame_rate") or "0/1")
         if "/" in fr:
             a, b = fr.split("/")
@@ -247,6 +251,63 @@ def decode_frame(path: str, t_ms: float, info: VideoInfo | None = None,
     if len(out) < need:
         raise RuntimeError("取帧失败")
     return np.frombuffer(out[:need], dtype=np.uint8).reshape(th, tw, 4), tw, th
+
+
+class PreviewStream:
+    """Decode one clip ahead by at most four frames, without blocking the GUI clock."""
+
+    def __init__(self, path, start_ms, end_ms, width, height, fps, ffmpeg):
+        self.start = start_ms
+        self.fps = min(30, max(1, fps))
+        self.frames = Queue(maxsize=4)
+        self.stop = threading.Event()
+        self.index = -1
+        self.current = None
+        factor = min(1., 960 / max(1, width, height))
+        w, h = max(2, round(width * factor)), max(2, round(height * factor))
+        self.worker = threading.Thread(target=self._decode, args=(ffmpeg, path, end_ms, w, h), daemon=True)
+        self.worker.start()
+
+    def _decode(self, ffmpeg, path, end_ms, w, h):
+        cmd = [ffmpeg, '-v', 'error', '-nostdin', '-ss', f'{self.start / 1000:.6f}', '-i', path,
+               '-t', f'{(end_ms - self.start) / 1000:.6f}', '-an', '-sn',
+               '-vf', f'fps={self.fps}:start_time=0,scale={w}:{h}', '-pix_fmt', 'rgba', '-f', 'rawvideo', '-']
+        try:
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  creationflags=CREATE_NO_WINDOW) as proc:
+                watch = PipeWatch(proc, self.stop.is_set, timeout=15)
+                try:
+                    while not self.stop.is_set():
+                        data = proc.stdout.read(w * h * 4)
+                        if len(data) != w * h * 4:
+                            break
+                        image = QImage(data, w, h, w * 4, QImage.Format_RGBA8888).copy()
+                        while not self.stop.is_set():
+                            watch.touch()
+                            try:
+                                self.frames.put(image, timeout=.1)
+                                break
+                            except Full:
+                                continue
+                finally:
+                    watch.close()
+                    if proc.poll() is None:
+                        proc.kill()
+        except OSError as exc:
+            logging.warning('视频预览回退至胶片：%s', exc)
+
+    def image(self, source_ms):
+        target = round((source_ms - self.start) * self.fps / 1000)
+        while self.index < target:
+            try:
+                self.current = self.frames.get_nowait()
+            except Empty:
+                break
+            self.index += 1
+        return self.current if 0 <= target - self.index <= 2 else None
+
+    def close(self):
+        self.stop.set()
 
 
 # ------------------------------------------------------------- 镜头切换检测

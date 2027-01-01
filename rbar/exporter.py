@@ -26,6 +26,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 
 from .audio import FFMPEG_NAME, find_ffmpeg
 from .model import Project
+from .composition import composite_inputs, source_conflict
 from .tasks import PipeWatch
 from .render import BarRenderer
 from .rendering.colors import paint_brush
@@ -132,16 +133,16 @@ def estimate_size_mb(fmt: str, w: int, h: int, frames: int) -> float:
     return max(0.0, float(w) * float(h) * max(0, int(frames)) * factor / 1048576.0)
 
 
-def build_command(fmt: str, w: int, h: int, fps: int, quality: str, out_path: str, ffmpeg: str) -> list[str]:
-    cmd = [
+def _raw_input(w, h, fps, ffmpeg):
+    return [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-f", "rawvideo", "-pix_fmt", "bgra",
         "-s", f"{w}x{h}", "-r", str(int(fps)), "-i", "-",
-        "-an",
     ]
-    cmd += _quality_preset(fmt, quality)
-    cmd += [out_path]
-    return cmd
+
+
+def build_command(fmt: str, w: int, h: int, fps: int, quality: str, out_path: str, ffmpeg: str) -> list[str]:
+    return _raw_input(w, h, fps, ffmpeg) + ["-an"] + _quality_preset(fmt, quality) + [out_path]
 
 
 # ------------------------------------------------------------------ 时间范围
@@ -180,19 +181,40 @@ def bar_rect(project: Project, w: float, h: float) -> tuple[float, float, float,
     if bh > h:
         bh = float(h)
         bw = bh * ar
-    x = (w - bw) * 0.5
-    va = getattr(project.export, "bar_valign", "center")
-    if va == "top":
-        y = 0.0
-    elif va == "bottom":
-        y = h - bh
-    else:
-        y = (h - bh) * 0.5
-    return (x, y, bw, bh)
+    ex = project.export
+    bw, bh = bw * ex.bar_scale, bh * ex.bar_scale
+    y = ex.bar_y if ex.bar_y is not None else {'top': 0., 'bottom': 1.}.get(ex.bar_valign, .5)
+    return ((w - bw) * ex.bar_x, (h - bh) * y, bw, bh)
+
+
+def layout_rect(project, w, h):
+    """The same integer rectangle drives the interactive view and both encoders."""
+    x, y, width, height = bar_rect(project, w, h)
+    bw, bh = max(1, round(width)), max(1, round(height))
+    # Quantize size first, then apply the position in the remaining whole pixels.
+    if project.export.bar_y is not None:
+        x, y = (w - bw) * project.export.bar_x, (h - bh) * project.export.bar_y
+    return min(w - bw, round(x)), min(h - bh, round(y)), bw, bh
+
+
+def render_layer(renderer, width, height, ms, ss=1):
+    """Apply opacity to the finished layer, not individually to overlapping effects."""
+    image = QImage(width * ss, height * ss, QImage.Format_ARGB32_Premultiplied)
+    if image.isNull():
+        raise MemoryError('无法分配节奏条画布')
+    image.fill(Qt.transparent)
+    with QPainter(image) as painter:
+        renderer.render(painter, image.width(), image.height(), ms, clear=False)
+        if renderer.p.export.bar_opacity < 1.:
+            painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            painter.fillRect(image.rect(), QColor(0, 0, 0, round(255 * renderer.p.export.bar_opacity)))
+    if ss > 1:
+        image = image.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return image
 
 
 def draw_canvas(p, project: Project, w: int, h: int, t_ms: float, ss: int,
-                solid: QColor | str | None, renderer: BarRenderer | None = None) -> None:
+                solid: QColor | str | None, renderer: BarRenderer | None = None, *, layer_ss=1) -> None:
     """在 w×h 逻辑画布上画一帧（ss 为超采样倍数）。
 
     renderer 可复用（导出循环里只建一次），否则底板位图缓存每帧都会失效。
@@ -204,11 +226,15 @@ def draw_canvas(p, project: Project, w: int, h: int, t_ms: float, ss: int,
     background = paint_brush(solid, canvas, t_ms) if isinstance(solid, str) else solid
     p.fillRect(canvas, background if background is not None else Qt.transparent)
     p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-    x, y, bw, bh = bar_rect(project, float(w), float(h))
-    p.translate(x * ss, y * ss)
     r = renderer or BarRenderer(project)
     r.p = project
-    r.render(p, bw * ss, bh * ss, t_ms, clear=False)
+    if project.export.bar_y is not None or project.export.bar_opacity != 1.:
+        x, y, bw, bh = layout_rect(project, w, h)
+        p.drawImage(x * ss, y * ss, render_layer(r, bw * ss, bh * ss, t_ms, layer_ss))
+    else:
+        x, y, bw, bh = bar_rect(project, float(w), float(h))
+        p.translate(x * ss, y * ss)
+        r.render(p, bw * ss, bh * ss, t_ms, clear=False)
     p.restore()
 
 
@@ -229,6 +255,8 @@ def render_frame_image(project: Project, t_ms: float, w: int, h: int, supersampl
                        background: str = "transparent", bg_color: str = "#000000") -> QImage:
     ss = max(1, int(supersample))
     img = QImage(int(w) * ss, int(h) * ss, QImage.Format_ARGB32_Premultiplied)
+    if img.isNull():
+        raise MemoryError("导出画布过大，无法分配内存")
     img.fill(Qt.transparent)
     p = QPainter(img)
     try:
@@ -273,6 +301,7 @@ def export_video(
     progress: Callable[[int, int, float], None] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
     audio_duration_ms: float = 0.0,
+    composite: bool = False,
 ) -> ExportResult:
     """把工程导出成视频。progress(已完成帧, 总帧数, 预计剩余秒)。"""
     ex = project.export
@@ -286,7 +315,11 @@ def export_video(
     t0, t1 = compute_range(project, audio_duration_ms)
     total = max(1, int(round((t1 - t0) / 1000.0 * fps)))
 
-    sequence = ex.fmt == "png_seq"
+    if source_conflict(project, out_path):
+        raise ValueError("输出不能覆盖工程或源素材")
+    if composite and not os.fspath(out_path).lower().endswith('.mp4'):
+        raise ValueError('合成视频需要 MP4 输出路径')
+    sequence = not composite and ex.fmt == "png_seq"
     problem = check_output_writable(out_path, sequence=sequence)
     if problem:
         raise RuntimeError("无法写入输出文件：\n" + problem)
@@ -300,7 +333,7 @@ def export_video(
             target = os.path.join(staged, "frame_%05d.png")
         else:
             target = os.path.join(tmp, "video" + os.path.splitext(dest)[1])
-        result = _encode(project, target, ff, w, h, fps, t0, total, progress, is_cancelled)
+        result = _encode(project, target, ff, w, h, fps, t0, total, progress, is_cancelled, composite)
         result.path = dest
         if result.cancelled or (is_cancelled and is_cancelled()):
             result.cancelled = True
@@ -319,23 +352,38 @@ def export_video(
         return result
 
 
-def _encode(project, out_path, ff, w, h, fps, t0, total, progress, is_cancelled):
+def _encode(project, out_path, ff, w, h, fps, t0, total, progress, is_cancelled, composite):
     ex = project.export
-    cmd = build_command(ex.fmt, w, h, fps, ex.quality, out_path, ff)
+    encoded_frames = 0
+    if composite:
+        rect = layout_rect(project, w, h)
+        inputs = composite_inputs(project, w, h, fps, t0, total, rect)
+        w, h = rect[2:]
+        cmd = (_raw_input(w, h, fps, ff) + inputs + _quality_preset('mp4_black', ex.quality)
+               + ['-nostats', '-progress', 'pipe:2', out_path])
+    else:
+        cmd = build_command(ex.fmt, w, h, fps, ex.quality, out_path, ff)
 
     errors: list[str] = []
 
     def _read_stderr(pipe) -> None:
+        nonlocal encoded_frames
         try:
             for line in iter(pipe.readline, b""):
-                if line:
+                if composite and line.startswith(b'frame=') and line[6:].strip().isdigit():
+                    encoded_frames = int(line[6:])
+                elif composite and b'=' in line and b' ' not in line.split(b'=', 1)[0]:
+                    continue
+                elif line:
                     errors.append(line.decode("utf-8", "ignore").rstrip())
                     del errors[:-12]
         except Exception as exc:
             logging.debug("读取编码器错误信息失败：%s", exc)
 
     ss = max(1, int(ex.supersample))
-    img = QImage(w * ss, h * ss, QImage.Format_ARGB32_Premultiplied)
+    # A positioned layer is supersampled by itself: never allocate a 3× 4K background.
+    canvas_ss = 1 if ex.bar_y is not None or ex.bar_opacity != 1. else ss
+    img = None if composite else QImage(w * canvas_ss, h * canvas_ss, QImage.Format_ARGB32_Premultiplied)
     solid = _solid_for(ex.background, ex.bg_color, ex.fmt)
     renderer = BarRenderer(project)
     frame_bytes = w * h * 4
@@ -343,7 +391,7 @@ def _encode(project, out_path, ff, w, h, fps, t0, total, progress, is_cancelled)
     done = 0
     cancelled = False
 
-    if img.isNull():
+    if img is not None and img.isNull():
         raise MemoryError("导出画布过大，无法分配内存")
     proc = subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -360,16 +408,12 @@ def _encode(project, out_path, ff, w, h, fps, t0, total, progress, is_cancelled)
                 cancelled = True
                 break
             t_ms = t0 + i * 1000.0 / fps
-            img.fill(Qt.transparent)
-            p = QPainter(img)
-            try:
-                draw_canvas(p, project, w, h, t_ms, ss, solid, renderer)
-            finally:
-                p.end()
-            if ss > 1:
-                out = img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            if composite:
+                out = render_layer(renderer, w, h, t_ms, ss)
             else:
-                out = img
+                with QPainter(img) as p:
+                    draw_canvas(p, project, w, h, t_ms, canvas_ss, solid, renderer, layer_ss=ss)
+                out = img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation) if canvas_ss > 1 else img
             if out.format() != QImage.Format_ARGB32:
                 out = out.convertToFormat(QImage.Format_ARGB32)
             buf = out.constBits()
@@ -411,6 +455,8 @@ def _encode(project, out_path, ff, w, h, fps, t0, total, progress, is_cancelled)
         th.join(timeout=1.0)
         proc.stderr.close()
 
+    if composite and encoded_frames != total:
+        raise RuntimeError(f'合成帧数异常：{encoded_frames}/{total}，请检查视频片段和导出范围。')
     if progress is not None:
         progress(done, total, 0.0)
     return ExportResult(out_path, done, time.time() - started, False)

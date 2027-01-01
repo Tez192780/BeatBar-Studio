@@ -237,6 +237,9 @@ class SpectrumWidget(QWidget):
 class RefFrameWidget(QWidget):
     """参考视频画面：跟随当前时间显示；暂停后自动取一帧精确画面。"""
 
+    precise_height = 270
+    precise_limit = 40
+
     seekRequested = Signal(float)
 
     def __init__(self, doc: Doc, parent=None):
@@ -296,7 +299,7 @@ class RefFrameWidget(QWidget):
             self._last_precise_key = -1
         else:
             _, fs, src = self._active()
-            key = (fs.path, int(src // 40)) if fs else None
+            key = (fs.path, round(src, 3)) if fs else None
             if key != self._last_precise_key:
                 self._last_precise_key = key
                 self._timer.start()
@@ -307,16 +310,16 @@ class RefFrameWidget(QWidget):
         _clip, fs, src_ms = self._active()
         if fs is None or self.playing or self._busy:
             return
-        key = (fs.path, int(src_ms // 40))
+        key = (fs.path, round(src_ms, 3))
         if key in self._precise:
             return
         from ..tasks import Task
         from ..video import decode_frame
 
-        path, ffmpeg = fs.path, self.ffmpeg
+        path, ffmpeg, height = fs.path, self.ffmpeg, self.precise_height
 
         def work():
-            arr, w, h = decode_frame(path, src_ms, None, 270, ffmpeg)
+            arr, w, h = decode_frame(path, src_ms, None, height, ffmpeg)
             import numpy as np
 
             a = np.ascontiguousarray(arr)
@@ -336,8 +339,8 @@ class RefFrameWidget(QWidget):
             self._timer.start()
         img, _ = res
         self._precise[key] = (img, None)
-        if len(self._precise) > 40:
-            for k in list(self._precise.keys())[:20]:
+        if len(self._precise) > self.precise_limit:
+            for k in list(self._precise.keys())[:self.precise_limit // 2]:
                 self._precise.pop(k, None)
         self.update()
 
@@ -346,6 +349,16 @@ class RefFrameWidget(QWidget):
         self._busy = False
         if not self.playing and self._last_precise_key != key:
             self._timer.start()
+
+    def frame_image(self):
+        img = None
+        clip, fs, src_ms = self._active()
+        key = (fs.path, round(src_ms, 3)) if fs else None
+        if key in self._precise:
+            img = self._precise[key][0]
+        elif fs is not None and fs.count:
+            img = fs.image(fs.index_at(src_ms))
+        return clip, img
 
     # ---------------------------------------------------------------- 绘制
     def paintEvent(self, ev) -> None:  # noqa: N802
@@ -356,13 +369,7 @@ class RefFrameWidget(QWidget):
         p.setPen(QColor("#5b6470"))
         p.drawText(QRectF(6, 2, self.width() - 12, 14), Qt.AlignLeft | Qt.AlignVCenter,
                    tr("参考视频") + (tr("（取帧中…）") if self._busy else ""))
-        img = None
-        clip, fs, src_ms = self._active()
-        key = (fs.path, int(src_ms // 40)) if fs else None
-        if key in self._precise:
-            img = self._precise[key][0]
-        elif fs is not None and fs.count:
-            img = fs.image(fs.index_at(src_ms))
+        clip, img = self.frame_image()
         if img is None or img.isNull():
             p.setPen(QColor("#4a5560"))
             p.drawText(area, Qt.AlignCenter, tr("没有参考视频\n文件 → 导入音视频"))

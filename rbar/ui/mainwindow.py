@@ -39,9 +39,8 @@ from .. import shortcuts, stylepack
 from ..audio import DEFAULT_SR, AudioEngine, FFMPEG_NAME
 from ..core import assist, clips, effects, notes, patterns, tempo
 from ..doc import Doc
-from ..exporter import (check_output_writable, compute_range, estimate_size_mb,
-                        export_still)
-from ..model import PROJECT_EXT, FORMATS, Note, Project
+from ..exporter import check_output_writable, compute_range, export_still
+from ..model import PROJECT_EXT, Note, Project
 from ..settings import AppSettings
 from ..services.export import ExportJob
 from ..services.media import MediaSession
@@ -51,6 +50,7 @@ from ..updater import PAGE as RELEASES_PAGE
 from .assist_dialog import AssistDialog
 from .difficulty_dialog import DifficultyDialog
 from .effect_batch import EffectBatchDialog
+from .export_preview import ExportPreview, default_output
 from .inspector_dialog import InspectorDialog
 from .pattern_dialog import PatternDialog, save_range
 from .dialogs import BpmSegmentDialog, FillRangeDialog, TapTempoDialog
@@ -77,6 +77,7 @@ class MainWindow(QMainWindow):
         self._virtual_active = False
         self._virtual_base = 0.0
         self._export_task: ExportJob | None = None
+        self._previewing_export = False
         self.media = MediaSession(self)
         self._zoomed_once = False
         self.spec = None                 # 兼容旧测试：第一段音频的频谱
@@ -112,7 +113,7 @@ class MainWindow(QMainWindow):
         self.settings_changed()
         self.refresh_all()
         i18n.translate_tree(self)          # 按当前语言刷新整套界面
-        self.statusBar().showMessage(i18n.tr("就绪：拖入音频 → 打点 → 导出透明视频"), 8000)
+        self.statusBar().showMessage(i18n.tr("就绪：拖入音频 → 打点 → 导出视频"), 8000)
         # 隔离测试不自动访问网络，也不改变用户的更新偏好。
         if not os.environ.get("RBAR_CONFIG_DIR"):
             QTimer.singleShot(2500, lambda: self.check_updates(auto=True))
@@ -250,7 +251,7 @@ class MainWindow(QMainWindow):
         a_video = act("导入参考视频…（对照画面卡点）", lambda: self.import_video())
         a_save = act("保存", self.save_project)
         a_saveas = act("另存为…", self.save_project_as)
-        a_export = act("导出透明视频…", self.export_dialog)
+        a_export = act("导出视频…", self.export_dialog)
         a_still = act("导出当前帧 PNG…", self.export_still_dialog)
         a_quit = act("退出", self.close)
         a_style_in = act("导入样式包（.rbarstyle）…", self.import_style_pack)
@@ -1118,6 +1119,8 @@ class MainWindow(QMainWindow):
 
     # ============================================================ 播放刷新
     def _tick(self) -> None:
+        if self._previewing_export:
+            return  # The modal export preview owns playback and its range.
         playing = self.engine.playing or self._virtual_active
         pos = self.position_ms
         st = self.doc.state
@@ -1770,56 +1773,50 @@ class MainWindow(QMainWindow):
 
     # ================================================================ 导出
     def export_dialog(self) -> None:
-        if self._export_task is not None or self.media.restoring:
+        if self._export_task is not None or self._previewing_export:
             return
-        ex = self.doc.project.export
-        if not ex.output:
-            base = os.path.splitext(os.path.basename(self.doc.project.path or "节奏条"))[0]
-            ext = {"mov_prores": ".mov", "mov_qtrle": ".mov", "webm_vp9": ".webm",
-                   "webm_vp8": ".webm", "mp4_black": ".mp4", "png_seq": ""}.get(ex.fmt, ".mov")
-            out = os.path.join(self.settings.last_dir, base + "_bar" + ext)
-            ex.output = out
-            self.panel_export.refresh()
-        if not ex.output:
-            self._info("先选输出位置", "请在「导出」面板里选一个输出文件。")
-            self.tabs.setCurrentWidget(self.panel_export)
+        if self.media.restoring or self.media.mix_task or self._media_busy:
+            self.statusBar().showMessage(i18n.tr("正在准备媒体，请稍后播放"), 2500)
             return
+        project = self.doc.project
+        ex = project.export
+        composite = False
+        if not self.silent:
+            self._pause_for_batch()
+            dialog = ExportPreview(self)
+            self._previewing_export = True
+            try:
+                if dialog.exec() != QDialog.Accepted:
+                    return
+                ex, composite, tight = dialog.ex, dialog.composite, dialog.tight
+            finally:
+                self._previewing_export = False
+                dialog.deleteLater()
+        elif not ex.output:
+            ex.output = default_output(project, self.settings.last_dir)
         ff = self.settings.ffmpeg
         if not ff or not os.path.isfile(ff):
             self._warn("缺少 ffmpeg", i18n.trf("没找到 {name}，请在「设置」标签里指定路径。", name=FFMPEG_NAME))
             self.tabs.setCurrentWidget(self.panel_settings)
             return
+        if not self.silent:
+            # Keep the standalone codec and filename independent from flattened MP4s.
+            before = project.export.to_dict()
+            keys = ('bar_opacity',) if tight else ('width', 'height', 'bar_x', 'bar_y', 'bar_scale', 'bar_opacity')
+            for key in keys:
+                setattr(project.export, key, getattr(ex, key))
+            if not composite:
+                project.export.output = ex.output
+            if before != project.export.to_dict():
+                self.panel_export.refresh()
+                self._on_export_changed()
+        self._run_export(ex, composite)
+
+    def _run_export(self, ex, composite: bool) -> None:
         t0, t1 = compute_range(self.doc.project, self.engine.duration_ms)
-        frames = max(1, int(round((t1 - t0) / 1000.0 * ex.fps)))
-        report = self._estimate_report(frames)
-        est = estimate_size_mb(ex.fmt, ex.width, ex.height, frames)
-        msg = i18n.trf(
-            "格式：{fmt}\n尺寸：{w}×{h} @ {fps}fps（{ss}× 超采样）\n"
-            "帧数：{frames}（{dur}）\n预计体积：约 {size:.0f} MB（内容不同会有变化）\n"
-            "预计用时：{time}\n\n开始导出？",
-            fmt=i18n.tr(FORMATS.get(ex.fmt, ex.fmt)), w=ex.width, h=ex.height,
-            fps=ex.fps, ss=ex.supersample,
-            frames=frames, dur=fmt_time(t1 - t0), size=est, time=report)
-        r = QMessageBox.question(
-            self, i18n.tr("开始导出"), msg,
-            QMessageBox.Ok | QMessageBox.Cancel) if not self.silent else QMessageBox.Ok
-        if r != QMessageBox.Ok:
-            return
-        self._run_export(t0, t1, frames)
-
-    def _estimate_report(self, frames: int) -> str:
-        fmt = self.doc.project.export.fmt
-        speed = {"mov_qtrle": 900, "mov_prores": 400, "png_seq": 500,
-                 "mp4_black": 300, "webm_vp8": 120, "webm_vp9": 60}.get(fmt, 200)
-        sec = frames / speed
-        if sec < 60:
-            return i18n.trf("约 {sec:.0f} 秒", sec=sec)
-        return i18n.trf("约 {sec:.1f} 分钟", sec=sec / 60)
-
-    def _run_export(self, t0: float, t1: float, frames: int) -> None:
-        ex = self.doc.project.export
+        frames = max(1, round((t1 - t0) * ex.fps / 1000))
         # 先检查输出位置能不能写：避免渲染完几万帧才在最后一步失败
-        problem = check_output_writable(ex.output, sequence=ex.fmt == "png_seq")
+        problem = check_output_writable(ex.output, sequence=not composite and ex.fmt == "png_seq")
         if problem:
             self._warn(i18n.tr("无法写入输出位置"),
                        problem + i18n.tr("\n\n请在「导出」面板里换一个目录（例如「视频」或桌面）后重试。"))
@@ -1831,7 +1828,8 @@ class MainWindow(QMainWindow):
         dlg.setMinimumDuration(0)
         dlg.setAutoClose(False)
         started = time.perf_counter()
-        task = ExportJob(self.doc.project, self.settings.ffmpeg, self.engine.duration_ms, self)
+        task = ExportJob(self.doc.project, self.settings.ffmpeg, self.engine.duration_ms, self,
+                         settings=ex, composite=composite)
         dlg.canceled.connect(task.request_stop)
         self._export_task = task
 
@@ -1860,8 +1858,7 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.information(
                     self, i18n.tr("导出完成"),
-                    i18n.trf("已导出 {frames} 帧，用时 {dur:.1f}s\n{path}{size}\n\n"
-                             "导入剪辑软件后，把它放在原视频上层即可（透明通道已带）。",
+                    i18n.trf("已导出 {frames} 帧，用时 {dur:.1f}s\n{path}{size}",
                              frames=res.frames, dur=dur, path=res.path, size=size))
             if task.open_after and not self.silent:
                 self._open_folder(os.path.dirname(os.path.abspath(res.path)))
@@ -2039,7 +2036,7 @@ class MainWindow(QMainWindow):
             "3. 区间铺点用「工具 → 区间批量填充音符」，只填当前片段/框选所在的片段\n"
             "4. 有画面要卡：Ctrl+Shift+V 导入参考视频（画面进视频轨，声音自动拆到音频轨并链接）；\n"
             "   时间轴会多出视频轨、音频波形轨和该片段的频谱图\n"
-            "5. Ctrl+E 导出透明视频，拖进剪辑软件放在原视频上层\n\n"
+            "5. Ctrl+E 预览并调整位置，单独导出 BeatBar 或合成视频\n\n"
             "【多段媒体（剪辑式）】\n"
             "  视频轨 / 音频轨各自拖动，片段之间可以留空；视频和分离音频默认链接。\n"
             "  拖动片段自动吸附当前时间和相邻片段首尾，按住 Alt 临时关吸附。\n"

@@ -318,6 +318,11 @@ class ExportSettings:
     background: str = "transparent"   # transparent | black | white | color
     bg_color: str = "#000000"
     bar_valign: str = "center"        # 整帧导出时条带的垂直位置 top|center|bottom
+    # Relative to available space, so a layout scales with landscape and portrait canvases.
+    bar_x: float = .5
+    bar_y: float | None = None  # None keeps legacy top/center/bottom alignment
+    bar_scale: float = 1.
+    bar_opacity: float = 1.
     output: str = ""
     open_after: bool = True
 
@@ -330,6 +335,11 @@ class ExportSettings:
         for k, v in (d or {}).items():
             if hasattr(base, k):
                 setattr(base, k, v)
+        for key, low, default in (('bar_scale', .1, 1.), ('bar_opacity', 0., 1.),
+                                  ('bar_x', 0., .5), ('bar_y', 0., None)):
+            value = getattr(base, key)
+            if type(value) not in (int, float) or not low <= value <= 1.:
+                setattr(base, key, default)
         return base
 
 

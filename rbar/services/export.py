@@ -10,16 +10,18 @@ from .tasks import Task
 
 
 class ExportJob(Task):
-    def __init__(self, project: Project, ffmpeg: str, duration_ms: float, parent=None):
+    def __init__(self, project: Project, ffmpeg: str, duration_ms: float, parent=None, *, settings=None, composite=False):
         # Mix buffers are replaced, never edited in place. Keep the current one alive for spectrum effects.
         snapshot = copy.deepcopy(project, {id(project.undo_stack): UndoStack(),
                                            id(project.effect_audio): project.effect_audio})
+        if settings is not None:
+            snapshot.export = copy.copy(settings)
         stop = threading.Event()
 
         def encode():
             return export_video(snapshot, snapshot.export.output, ffmpeg=ffmpeg,
                                 progress=self.progress.emit, is_cancelled=stop.is_set,
-                                audio_duration_ms=duration_ms)
+                                audio_duration_ms=duration_ms, composite=composite)
 
         super().__init__(encode, parent=parent)
         self._stop = stop
