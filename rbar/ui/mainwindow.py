@@ -52,6 +52,7 @@ from .difficulty_dialog import DifficultyDialog
 from .effect_batch import EffectBatchDialog
 from .export_preview import ExportPreview, default_output
 from .inspector_dialog import InspectorDialog
+from .keyframe_dialog import AutomationDialog
 from .motion_dialog import MotionDialog
 from .resource_dialog import ResourceDialog
 from .pattern_dialog import PatternDialog, save_range
@@ -358,6 +359,7 @@ class MainWindow(QMainWindow):
         m_tool.addAction(act("辅助制谱…", self.assist_chart))
         m_tool.addAction(act("谱面检查器…", self.inspect_chart))
         m_tool.addAction(act("音符运动路径…", self.edit_motion))
+        m_tool.addAction(act("全局参数自动化…", self.edit_automation))
         m_tool.addAction(act("Tap 测速…", self.tap_tempo_dialog))
         m_tool.addAction(act("自动检测 BPM…", self.auto_bpm))
         m_tool.addAction(act("在当前时间插入 BPM 段…", lambda: self.add_bpm_segment_at(self.position_ms)))
@@ -568,6 +570,14 @@ class MainWindow(QMainWindow):
         self._pause_for_batch()
         dialog = DifficultyDialog(self)
         dialog.exec()
+        dialog.deleteLater()
+
+    def edit_automation(self):
+        self._pause_for_batch()
+        dialog = AutomationDialog(self)
+        if dialog.exec() == QDialog.Accepted:
+            self.doc.edit('全局参数自动化', lambda: setattr(self.doc.project.render, 'automation', dialog.spec),
+                          include_render=True)
         dialog.deleteLater()
 
     def edit_motion(self):

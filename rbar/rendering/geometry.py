@@ -10,11 +10,11 @@ class BarGeometry:
     # ------------------------------------------------------------- 几何计算
     @property
     def rs(self) -> RenderSettings:
-        return self.p.render
+        return self._frame_render or self.p.render
 
     @property
     def th(self) -> Theme:
-        return self.p.theme
+        return self._frame_theme or self.p.theme
 
     def judge_x(self, w: float) -> float:
         return w * max(0.05, min(0.95, self.rs.judge_ratio))

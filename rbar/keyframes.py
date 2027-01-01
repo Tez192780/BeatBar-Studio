@@ -42,10 +42,16 @@ class Keyframe:
 def read_tracks(kind, data):
     if kind not in EFFECT_TYPES or not isinstance(data, dict):
         return {}
+    return read_channels(channels(kind), data)
+
+
+def read_channels(controls, data):
+    if not isinstance(data, dict):
+        return {}
     result = {}
-    for name, param in channels(kind).items():
+    for name, param in controls.items():
         points = data.get(name)
-        if not isinstance(points, list):
+        if not isinstance(points, (list, tuple)):
             continue
         track = {}
         for item in points:
@@ -60,7 +66,7 @@ def read_tracks(kind, data):
             elif type(value) not in (float, int) or not param.low <= value <= param.high:
                 continue
             curve = item.get('curve')
-            if not (isinstance(curve, list) and len(curve) == 4
+            if not (isinstance(curve, (list, tuple)) and len(curve) == 4
                     and all(type(v) in (float, int) and 0 <= v <= 1 for v in curve)):
                 curve = BEZIER
             mode = str(item.get('mode'))

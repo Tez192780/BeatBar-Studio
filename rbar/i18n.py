@@ -1551,6 +1551,14 @@ _TABLE: dict[str, tuple[str, str]] = {
     "右侧速度": ("右からの速度", "From right"),
     "区间路径优先于默认路径。左、右速度按音符进入的一侧生效，不改变命中时间。": ("区間の経路を優先します。左右の速度は進入方向に対応し、判定時刻は変わりません。", "Ranges override the default. Speeds apply to the entry side without changing hit times."),
     "默认路径": ("標準経路", "Default path"),
+    "全局参数自动化…": ("グローバルオートメーション…", "Global automation…"),
+    "全局参数自动化": ("グローバルオートメーション", "Global automation"),
+    "启用当前曲线": ("この曲線を有効化", "Enable this curve"),
+    "当前值：{value}": ("現在値：{value}", "Current value: {value}"),
+    "运动速度倍率": ("移動速度倍率", "Travel speed"),
+    "音符大小倍率": ("ノーツのサイズ倍率", "Note scale"),
+    "底板不透明度": ("プレート不透明度", "Plate opacity"),
+    "整体旋转": ("全体の回転", "Global rotation"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

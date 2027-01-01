@@ -6,6 +6,7 @@ import os
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QImage
 from ..model import Project
+from ..automation import evaluate
 from ..motion import at as motion_at
 from ..effect_types import NOTE_TRANSFORMS, SCREEN_EFFECTS
 from . import screen_effects
@@ -27,6 +28,7 @@ class BarRenderer(
         self.p = project
         self.frame_ms = 0.0
         self.motion = project.render.motion
+        self._frame_render = self._frame_theme = None
         self.note_transforms = []
         self.judge_scale = 1.0
         self._stat_source = None
@@ -106,6 +108,22 @@ class BarRenderer(
             self._render_bar(p, w, h, t_ms, effects)
 
     def _render_bar(self, p, w, h, t_ms, effects):
+        if not self.p.render.automation.tracks:
+            self._paint_layers(p, w, h, t_ms, effects)
+            return
+        self._frame_render, self._frame_theme, rotation = evaluate(self.p, t_ms)
+        p.save()
+        try:
+            if rotation:
+                p.translate(w / 2, h / 2)
+                p.rotate(rotation)
+                p.translate(-w / 2, -h / 2)
+            self._paint_layers(p, w, h, t_ms, effects)
+        finally:
+            p.restore()
+            self._frame_render = self._frame_theme = None
+
+    def _paint_layers(self, p, w, h, t_ms, effects):
         self.frame_ms = t_ms
         self.motion = motion_at(self.rs, t_ms)
         self.note_transforms = [(frame, frame.spec.parameters()) for frame in effects

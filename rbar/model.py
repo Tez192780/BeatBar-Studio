@@ -10,6 +10,7 @@ import uuid
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, asdict, field
 
+from .automation import Automation
 from .core.history import UndoStack as UndoStack  # 原导入路径兼容
 from .encoding import AUDIO_RATES, VIDEO_FORMATS
 from .effect_types import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EFFECT_TYPES, EASINGS, LAYERS
@@ -256,6 +257,7 @@ class RenderSettings:
     progress_border_w: float = 0.02       # 相对高度
     progress_border_color: str = "#ffffff"
     progress_border_alpha: float = 0.8
+    automation: Automation = field(default_factory=Automation)
     motion: Motion = field(default_factory=Motion)
     motion_ranges: list[Motion] = field(default_factory=list)
     progress_mode: str = "beats"          # time | beats | seg_time | seg_beats
@@ -267,10 +269,11 @@ class RenderSettings:
     def from_dict(d: dict) -> "RenderSettings":
         base = RenderSettings()
         for k, v in (d or {}).items():
-            if k in ("stat_segments", "motion", "motion_ranges"):
+            if k in ("stat_segments", "motion", "motion_ranges", "automation"):
                 continue                      # 嵌套对象单独反序列化
             if hasattr(base, k):
                 setattr(base, k, v)
+        base.automation = Automation.read((d or {}).get('automation'))
         base.motion = Motion.read((d or {}).get('motion'))
         ranges = (d or {}).get('motion_ranges')
         if isinstance(ranges, list):

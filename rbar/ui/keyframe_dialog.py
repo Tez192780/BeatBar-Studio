@@ -7,10 +7,11 @@ from dataclasses import replace
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QLabel,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QLabel,
     QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
+from ..automation import PARAMETERS
 from ..i18n import tr, trf
 from ..keyframes import BEZIER, INTERPOLATIONS, Keyframe, channels, sample
 from ..model import EffectCue
@@ -190,19 +191,13 @@ class EffectPreview(QWidget):
             self.renderer.render(p, width, height, self.time, clear=False)
 
 
-class KeyframeDialog(QDialog):
-    def __init__(self, project, cue, spec, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(trf('关键帧 · {name}', name=tr(spec.label())))
+class CurveEditor(QDialog):
+    absolute = False
+
+    def _build(self, preview):
         self.resize(680, 510)
-        self.spec = replace(spec, tracks=spec.tracks.copy())
-        self.duration = project.effect_duration(cue, spec)
-        self.start = cue.t
-        self.controls = channels(spec.kind)
-        preview = copy.copy(project)
-        preview.effects = [EffectCue(cue.t, [self.spec if s is spec else s for s in cue.specs])
-                           if other is cue else other for other in project.effects]
-        preview.invalidate_effects()
+        self.units = self.duration if self.absolute else 100
+        self.resolution = max(1, round(self.duration)) if self.absolute else 10000
         root = QVBoxLayout(self)
         root.setContentsMargins(15, 15, 15, 15)
         root.setSpacing(9)
@@ -216,14 +211,14 @@ class KeyframeDialog(QDialog):
         self.timer.timeout.connect(self._tick)
         self.loop.toggled.connect(self._play)
         self.scrub = QSlider(Qt.Horizontal)
-        self.scrub.setRange(0, 10000)
+        self.scrub.setRange(0, self.resolution)
         self.scrub.valueChanged.connect(self._preview)
         self.scrub.sliderPressed.connect(self._stop)
         self.time_label = QLabel()
         root.addWidget(_row(self.loop, self.scrub, self.time_label))
         self.channel = QComboBox()
         for name, param in self.controls.items():
-            self.channel.addItem(("◆ " if name in spec.tracks else "") + tr(param.label), name)
+            self.channel.addItem(("◆ " if name in self.spec.tracks else "") + tr(param.label), name)
         self.channel.currentIndexChanged.connect(self._switch)
         self.add = QPushButton(tr('添加关键帧'))
         self.add.clicked.connect(self._insert_here)
@@ -232,6 +227,11 @@ class KeyframeDialog(QDialog):
         self.clear = QPushButton(tr('清空当前曲线'))
         self.clear.clicked.connect(self._clear)
         root.addWidget(_row(self.channel, self.add, self.remove, self.clear))
+        if self.absolute:
+            self.enabled = QCheckBox(tr('启用当前曲线'))
+            self.enabled.toggled.connect(self._enable)
+            self.live = QLabel()
+            root.addWidget(_row(self.enabled, self.live))
         self.graph = TrackGraph()
         self.graph.selected.connect(self._select)
         self.graph.inserted.connect(self._insert)
@@ -240,9 +240,9 @@ class KeyframeDialog(QDialog):
         root.addWidget(self.graph)
         self.position = QDoubleSpinBox()
         self.position.setDecimals(2)
-        self.position.setSuffix('%')
-        self.position.setRange(0, 100)
-        self.position.valueChanged.connect(lambda v: self._move(v / 100, self.value.value()))
+        self.position.setSuffix(' ms' if self.absolute else '%')
+        self.position.setRange(0, self.units)
+        self.position.valueChanged.connect(lambda v: self._move(v / self.units, self.value.value()))
         self.value = QDoubleSpinBox()
         self.value.setKeyboardTracking(False)
         self.position.setKeyboardTracking(False)
@@ -290,10 +290,10 @@ class KeyframeDialog(QDialog):
             self.timer.stop()
 
     def _tick(self):
-        self.scrub.setValue(round(10000 * (self.clock.elapsed() % self.duration) / self.duration))
+        self.scrub.setValue(round(self.resolution * (self.clock.elapsed() % self.duration) / self.duration))
 
     def _preview(self):
-        self.graph.cursor = self.scrub.value() / 10000
+        self.graph.cursor = self.scrub.value() / self.resolution
         elapsed = self.graph.cursor * self.duration
         self.time_label.setText(f'{elapsed:.0f} / {self.duration:.0f} ms')
         self.preview.time = self.start + min(elapsed, self.duration - .001)
@@ -312,6 +312,9 @@ class KeyframeDialog(QDialog):
             self.value.setRange(param.low, param.high)
             self.value.setSingleStep(param.step)
             self.value.setSuffix(param.suffix)
+        if self.absolute:
+            with QSignalBlocker(self.enabled):
+                self.enabled.setChecked(self.key not in self.spec.disabled)
         self.graph.track = self.spec.tracks.get(self.key, ())
         self._select(0 if self.graph.track else -1)
 
@@ -325,9 +328,9 @@ class KeyframeDialog(QDialog):
             point = self.current
             if seek:
                 self._stop()
-                self.scrub.setValue(round(point.time * 10000))
+                self.scrub.setValue(round(point.time * self.resolution))
             with QSignalBlocker(self.position):
-                self.position.setValue(point.time * 100)
+                self.position.setValue(point.time * self.units)
             if self.graph.colors:
                 self.color.setColor(point.value)
             else:
@@ -351,9 +354,11 @@ class KeyframeDialog(QDialog):
         self._select(index, seek)
 
     def _insert_here(self):
-        time = self.scrub.value() / 10000
+        time = self.scrub.value() / self.resolution
         if self.graph.track:
             value = sample(self.graph.track, time)
+        elif self.absolute:
+            value = self.defaults[self.key]
         elif self.key == 'intensity':
             value = self.spec.intensity
         else:
@@ -361,7 +366,7 @@ class KeyframeDialog(QDialog):
         self._insert(time, value)
 
     def _insert(self, time, value):
-        time = round(time, 4)
+        time = round(time, 9 if self.absolute else 4)
         points = list(self.graph.track)
         index = sum(frame.time < time for frame in points)
         if index < len(points) and points[index].time == time:
@@ -379,9 +384,10 @@ class KeyframeDialog(QDialog):
         if index < 0:
             return
         points = list(self.graph.track)
-        low = points[index - 1].time + .0001 if index else 0
-        high = points[index + 1].time - .0001 if index < len(points) - 1 else 1
-        time = round(max(low, min(high, time)), 4)
+        gap = 1 / self.resolution
+        low = points[index - 1].time + gap if index else 0
+        high = points[index + 1].time - gap if index < len(points) - 1 else 1
+        time = round(max(low, min(high, time)), 9 if self.absolute else 4)
         points[index] = replace(self.current, time=time, value=self.current.value if self.graph.colors else value)
         self._store(points, index)
 
@@ -408,3 +414,57 @@ class KeyframeDialog(QDialog):
 
     def _clear(self):
         self._store([], -1)
+
+
+class KeyframeDialog(CurveEditor):
+    def __init__(self, project, cue, spec, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(trf('关键帧 · {name}', name=tr(spec.label())))
+        self.spec = replace(spec, tracks=spec.tracks.copy())
+        self.duration = project.effect_duration(cue, spec)
+        self.start = cue.t
+        self.controls = channels(spec.kind)
+        preview = copy.copy(project)
+        preview.effects = [EffectCue(cue.t, [self.spec if s is spec else s for s in cue.specs])
+                           if other is cue else other for other in project.effects]
+        preview.invalidate_effects()
+        self._build(preview)
+
+
+class AutomationDialog(CurveEditor):
+    absolute = True
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.setWindowTitle(tr('全局参数自动化…'))
+        project = editor.doc.project
+        self.spec = copy.deepcopy(project.render.automation)
+        self.start = 0.
+        end = max(5000., project.media_end_ms(), project.chart.last_end + 1000.,
+                  editor.position_ms + 1000., editor.doc.state.sel_t1,
+                  max((c.t + project.cue_duration(c) for c in project.effects), default=0.))
+        self.spec.extend(min(86400000., end))
+        self.duration = self.spec.duration
+        self.controls = PARAMETERS
+        self.defaults = {key: param.default for key, param in PARAMETERS.items()}
+        self.defaults.update(plate=project.theme.plate.alpha * 100, judge=project.render.judge_ratio * 100)
+        preview = copy.copy(project)
+        preview.render = replace(project.render, automation=self.spec)
+        self._build(preview)
+        self.scrub.setValue(round(editor.position_ms))
+
+    def _enable(self, on):
+        if on and self.key in self.spec.disabled:
+            self.spec.disabled.remove(self.key)
+        elif not on and self.key not in self.spec.disabled:
+            self.spec.disabled.append(self.key)
+        self._preview()
+
+    def _preview(self):
+        super()._preview()
+        value = self.spec.values(self.preview.time).get(self.key, self.defaults[self.key])
+        self.live.setText(trf('当前值：{value}', value=f'{value:.2f}{self.controls[self.key].suffix}'))
+
+    def _clear(self):
+        self.enabled.setChecked(True)
+        super()._clear()
