@@ -49,6 +49,7 @@ from ..services.projects import ProjectStore
 from ..tasks import Task
 from ..updater import PAGE as RELEASES_PAGE
 from .effect_batch import EffectBatchDialog
+from .inspector_dialog import InspectorDialog
 from .pattern_dialog import PatternDialog, save_range
 from .dialogs import BpmSegmentDialog, FillRangeDialog, TapTempoDialog
 from .panels import (ChartPanel, EffectPanel, ExportPanel, HistoryPanel,
@@ -351,6 +352,7 @@ class MainWindow(QMainWindow):
         m_tool.addAction(act("区间批量填充音符…", lambda: self.fill_range()))
         m_tool.addAction(act("批量添加特效…", self.batch_effects))
         m_tool.addAction(act("节奏模式库…", self.pattern_library))
+        m_tool.addAction(act("谱面检查器…", self.inspect_chart))
         m_tool.addAction(act("Tap 测速…", self.tap_tempo_dialog))
         m_tool.addAction(act("自动检测 BPM…", self.auto_bpm))
         m_tool.addAction(act("在当前时间插入 BPM 段…", lambda: self.add_bpm_segment_at(self.position_ms)))
@@ -526,6 +528,12 @@ class MainWindow(QMainWindow):
         path = save_range(self, self.doc)
         if path:
             self.statusBar().showMessage(i18n.trf('已保存节奏模式：{name}', name=path.stem), 3000)
+
+    def inspect_chart(self) -> None:
+        self._pause_for_batch()
+        dialog = InspectorDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def pattern_library(self) -> None:
         self._pause_for_batch()

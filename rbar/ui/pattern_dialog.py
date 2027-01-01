@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (
@@ -11,10 +10,10 @@ from PySide6.QtWidgets import (
     QFormLayout, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from ..audio import AudioEngine
 from ..core import patterns
 from ..i18n import tr, trf
 from ..settings import _config_dir
+from .audition import AuditionButton
 from .widgets import _row
 
 FILTER = 'BeatBar-Studio (*.rbarpattern)'
@@ -89,8 +88,8 @@ class PatternStrip(QWidget):
 class PatternDialog(QDialog):
     def __init__(self, doc, position, engine, volume, parent=None):
         super().__init__(parent)
-        self.doc, self.engine, self.volume = doc, engine, volume
-        self.player = self.pattern = self.placement = None
+        self.doc = doc
+        self.pattern = self.placement = None
         self.rows = doc.project.theme.active_rows()
         self.setWindowTitle(tr('节奏模式库…'))
         root = QVBoxLayout(self)
@@ -164,9 +163,9 @@ class PatternDialog(QDialog):
         self.ok.setText(tr('插入'))
         self.ok.setDefault(True)
         buttons.button(QDialogButtonBox.Cancel).setText(tr('取消'))
-        self.listen = buttons.addButton(tr('试听'), QDialogButtonBox.ActionRole)
+        self.listen = AuditionButton(self, engine, volume, self._excerpt, self.summary.setText)
+        buttons.addButton(self.listen, QDialogButtonBox.ActionRole)
         self.listen.setToolTip(tr('跟随原音频试听前 15 秒，点击声表示音符落点。'))
-        self.listen.clicked.connect(self._listen)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -243,7 +242,7 @@ class PatternDialog(QDialog):
         self._schedule()
 
     def _schedule(self):
-        self._stop()
+        self.listen.stop()
         self.ok.setEnabled(False)
         self.listen.setEnabled(False)
         self.placement = None
@@ -251,7 +250,7 @@ class PatternDialog(QDialog):
 
     def _preview(self):
         self.timer.stop()
-        self._stop()
+        self.listen.stop()
         self.placement = None
         text = tr('模式文件无效或版本不受支持。')
         if self.pattern:
@@ -274,42 +273,5 @@ class PatternDialog(QDialog):
         self.ok.setEnabled(bool(self.placement and (self.placement.notes or self.placement.cues)))
         self.listen.setEnabled(bool(self.placement and self.placement.notes))
 
-    def _listen(self):
-        if self.player and (self.player.playing or self.player.play_pending):
-            self._stop()
-            return
-        if not self.player:
-            self.player = AudioEngine(self)
-            self.player.set_volume(self.volume)
-            self.player.set_metronome(True)
-            self.player.finished.connect(self._stop)
-            self.player.error.connect(self._error)
-        result = self.placement
-        sr = self.engine.sr
-        frames = max(1, round(min(15000, result.end - result.start + 100) * sr / 1000))
-        samples = np.zeros((frames, 2), dtype=np.float32)
-        if self.engine.samples is not None:
-            first = round(result.start * sr / 1000)
-            audio = self.engine.samples[first:first + frames]
-            samples[:len(audio)] = audio * .6
-        self.player.begin_mix('pattern', frames, sr, 0)
-        self.player.set_beats(sorted({n.t - result.start for n in result.notes if n.t - result.start < 15000}))
-        self.player.install_mix(samples)
-        self.player.play(0)
-        self.listen.setText(tr('停止'))
-
-    def _error(self, message):
-        self._stop()
-        self.summary.setText(message)
-
-    def _stop(self):
-        if self.player:
-            self.player.stop()
-            self.listen.setText(tr('试听'))
-
-    def done(self, code):
-        self.timer.stop()
-        if self.player:
-            self.player.shutdown()
-            self.player = None
-        super().done(code)
+    def _excerpt(self):
+        return self.placement.start, self.placement.end, self.placement.notes

@@ -116,8 +116,8 @@ class PatternsTest(unittest.TestCase):
             self.assertFalse(dlg.ok.isEnabled())
             dlg._preview()
             self.assertEqual(dlg.placement.notes[0].type, 'magenta')
-            with patch('rbar.ui.pattern_dialog.AudioEngine') as player:
-                dlg._listen()
+            with patch('rbar.ui.audition.AudioEngine') as player:
+                dlg.listen.click()
                 mix = player.return_value.install_mix.call_args.args[0]
                 self.assertEqual(len(mix), 15 * audio.sr)
                 self.assertAlmostEqual(mix[0, 0], .6)
