@@ -1461,6 +1461,13 @@ _TABLE: dict[str, tuple[str, str]] = {
     "部分底色或音符颜色不固定，未检查其对比度。": ("背景色またはノーツ色が不定のため、一部のコントラストは未確認です。", "Contrast not checked for variable or unknown colors."),
     "清理重复音符": ("重複ノーツの削除", "Remove duplicate notes"),
     "音符数：{before} → {after}。每组至少保留一个，整批可撤销。": ("ノーツ数：{before} → {after}。各組に1個以上を残します。一括で元に戻せます。", "Notes: {before} → {after}. Keep at least one per group. Undo in one step."),
+    "音头吸附": ("音の立ち上がり", "Audio onsets"),
+    "音头范围": ("検出範囲", "Onset radius"),
+    "仅音符靠近音头时吸附，按住 Alt 临时关闭。": ("音の立ち上がりに近いノーツだけを吸着。Alt で一時解除。", "Snap notes near audio onsets only. Hold Alt to bypass."),
+    "音头分析失败：{error}": ("立ち上がり解析に失敗：{error}", "Onset analysis failed: {error}"),
+    "正在分析音头…": ("立ち上がりを解析中…", "Analyzing audio onsets…"),
+    "导入音频后可吸附音头。": ("音声を読み込むと立ち上がりに吸着できます。", "Import audio to snap to onsets."),
+    "检测到 {n} 个音头": ("立ち上がりを {n} 個検出", "Detected {n} onsets"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

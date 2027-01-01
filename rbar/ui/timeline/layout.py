@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from heapq import heappop, heappush
 
-from PySide6.QtCore import QPoint, QPointF, QRectF
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from ...core import notes
 from ...model import Note
 from .constants import (
@@ -174,6 +175,30 @@ class TimelineLayout:
         if not st.snap_on or st.snap_divisor <= 0:
             return float(ms)
         return notes.snap(self.doc.project, ms, st.snap_divisor)
+
+    def onsets_in(self, a, b):
+        lo, hi = sorted((a, b))
+        return self._onsets[bisect_left(self._onsets, lo):bisect_right(self._onsets, hi)]
+
+    def snap_note(self, ms, modifiers=Qt.NoModifier, *, hint=False):
+        st = self.doc.state
+        if not st.onset_snap:
+            return self.snap(ms)
+        target = ms
+        if st.snap_on and not modifiers & Qt.AltModifier:
+            clip = self.doc.project.audio_clip_at(ms)
+            candidates = self.onsets_in(ms - st.onset_radius_ms, ms + st.onset_radius_ms)
+            if self.doc.project.audio_clips:
+                candidates = [t for t in candidates if clip and clip.contains_time(t)]
+            if candidates:
+                target = min(candidates, key=lambda t: abs(t - ms))
+            if hint:
+                self._onset_hint = (target, target - ms) if candidates else None
+                self.update()
+        elif hint and self._onset_hint:
+            self._onset_hint = None
+            self.update()
+        return target
 
     # -- 媒体片段：视频轨 + 音频轨
     def _clip_rect(self, clip):

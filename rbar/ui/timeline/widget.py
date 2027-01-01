@@ -97,6 +97,8 @@ class TimelineWidget(
         self._paint_key = ""
         self._paint_last = 0.0
         self._paint_anchor = 0.0
+        self._onsets = []
+        self._onset_hint = None
         self._paint_count = 0
         self._range_anchor = 0.0
         self._mouse_ms = None            # 鼠标在时间轴上的时间/行（粘贴用）
@@ -126,6 +128,11 @@ class TimelineWidget(
         self._handle_brush = QBrush(QColor("#8ab4f8"))
 
     # ------------------------------------------------------------ 外部接口
+    def set_onsets(self, times):
+        self._onsets = times
+        self._onset_hint = None
+        self.update()
+
     def set_audio(self, peaks: np.ndarray | None, duration_ms: float) -> None:
         self._peaks = peaks
         self._dur_ms = float(duration_ms)
@@ -220,6 +227,7 @@ class TimelineWidget(
         self._draw_range(p, w, h)
         self._draw_rubber(p)
         self._draw_loop(p, w, h)
+        self._draw_onsets(p, w)
         self._draw_playhead(p, h)
         p.end()
 

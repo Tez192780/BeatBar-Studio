@@ -8,7 +8,8 @@ from .waveform import mono_view
 
 
 # --------------------------------------------------------------- 起音 / BPM
-def onset_envelope(samples: np.ndarray, sr: int = DEFAULT_SR, hop: int = 512, n_fft: int = 1024) -> np.ndarray:
+def onset_envelope(samples: np.ndarray, sr: int = DEFAULT_SR, hop: int = 512, n_fft: int = 1024,
+                   *, positive_only: bool = False) -> np.ndarray:
     """谱通量起音包络（每 hop 一个值）。"""
     mono = mono_view(samples).astype(np.float32, copy=False)
     if mono.size < n_fft:
@@ -28,6 +29,8 @@ def onset_envelope(samples: np.ndarray, sr: int = DEFAULT_SR, hop: int = 512, n_
             # 第一帧没有前一帧可比，通量记 0
             d = np.diff(spec, axis=0)
             if d.size:
+                if positive_only:
+                    np.maximum(d, 0, out=d)
                 flux[s + 1: e] = d.sum(axis=1)
         else:
             spec = np.vstack([prev[None, :], spec])
@@ -102,13 +105,13 @@ def detect_onsets(
     sensitivity: float = 1.0,
     min_gap_ms: float = 60.0,
 ) -> list[float]:
-    """起音点（毫秒）列表；保留给自动 BPM / 开发自检使用。"""
-    flux = onset_envelope(samples, sr, hop)
+    """音头落点（毫秒）。使用正谱通量，按相邻分析窗的位置补偿检测提前量。"""
+    flux = onset_envelope(samples, sr, hop, positive_only=True)
     if flux.size < 8:
         return []
     times = envelope_times(flux, sr, hop)
     # 自适应阈值：局部均值 + k*标准差
-    win = max(4, int(0.15 * sr / hop))
+    win = min(flux.size, max(4, int(0.15 * sr / hop)))
     kernel = np.ones(win, dtype=np.float32) / win
     local_mean = np.convolve(flux, kernel, mode="same")
     local_sq = np.convolve(flux * flux, kernel, mode="same")
@@ -116,19 +119,31 @@ def detect_onsets(
     k = max(0.6, 2.2 - 1.4 * float(sensitivity))
     thresh = local_mean + k * local_std + 0.02
 
-    out: list[float] = []
-    last = -1e9
-    for i in range(1, flux.size - 1):
-        if flux[i] < thresh[i]:
-            continue
-        if flux[i] < flux[i - 1] or flux[i] < flux[i + 1]:
-            continue
-        t = float(times[i])
-        if t - last < min_gap_ms:
-            if out and flux[i] > flux[max(0, i - 1)]:
-                out[-1] = t
-                last = t
-            continue
-        out.append(t)
-        last = t
-    return out
+    peak = np.flatnonzero((flux[1:-1] > thresh[1:-1]) & (flux[1:-1] > flux[:-2])
+                          & (flux[1:-1] >= flux[2:])) + 1
+    accepted = []
+    for i in peak:
+        if accepted and times[i] - times[accepted[-1]] < min_gap_ms:
+            if flux[i] > flux[accepted[-1]]:
+                accepted[-1] = i
+        else:
+            accepted.append(i)
+    correction = (512 + hop / 2) * 1000 / sr
+    return [float(times[i] + correction) for i in accepted]
+
+
+def clip_onsets(samples, sr, *, is_cancelled):
+    """Bound memory and cancellation latency even for long sources. Keep padding out of results."""
+    # Align overlapping windows to the same FFT hop so seam attacks are not lost.
+    step, pad = round(10 * sr / 256) * 256, round(sr / 1024) * 256
+    found = []
+    for start in range(0, len(samples), step):
+        if is_cancelled():
+            return []
+        lo = max(0, start - pad)
+        block = samples[lo:start + step + pad]
+        for local in detect_onsets(block, sr):
+            t = local + lo * 1000 / sr
+            if start * 1000 / sr <= t < (start + step) * 1000 / sr and (not found or t - found[-1] >= 60):
+                found.append(t)
+    return found

@@ -23,6 +23,7 @@ class ChartPanel(QWidget):
     tapRequested = Signal()
     autoBpmRequested = Signal()
     clipSplitRequested = Signal()
+    onsetChanged = Signal()
 
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
@@ -88,10 +89,18 @@ class ChartPanel(QWidget):
 
         for label, div in SNAP_CHOICES:
             self.cb_snap.addItem(label, div)
+        self.cb_snap.addItem("音头吸附", -1.)
         self.cb_snap.currentIndexChanged.connect(self._apply_snap)
         self.chk_snap = QCheckBox("吸附")
         self.chk_snap.toggled.connect(self._apply_snap)
         f2.addRow("网格", _row(self.cb_snap, self.chk_snap))
+        self.onset_radius = QSpinBox()
+        self.onset_radius.setRange(5, 150)
+        self.onset_radius.setSuffix(' ms')
+        self.onset_radius.setToolTip("仅音符靠近音头时吸附，按住 Alt 临时关闭。")
+        self.onset_radius.valueChanged.connect(self._apply_snap)
+        self.alignment = f2
+        f2.addRow("音头范围", self.onset_radius)
         root.addWidget(box2)
 
         # --- 节奏条参数
@@ -248,7 +257,9 @@ class ChartPanel(QWidget):
         self.sp_bar_h.setValue(int(rs.height))
         self.sl_content.setValue(getattr(rs, "content_scale", 1.0))
         self.chk_snap.setChecked(self.doc.state.snap_on)
-        j = self.cb_snap.findData(self.doc.state.snap_divisor)
+        self.onset_radius.setValue(self.doc.state.onset_radius_ms)
+        self.alignment.setRowVisible(self.onset_radius, self.doc.state.onset_snap)
+        j = self.cb_snap.findData(-1. if self.doc.state.onset_snap else self.doc.state.snap_divisor)
         self.cb_snap.setCurrentIndex(max(0, j))
 
     # ---------------------------------------------------------------- 编辑
@@ -328,8 +339,17 @@ class ChartPanel(QWidget):
     def _apply_snap(self, *_) -> None:
         if self._loading:
             return
-        self.doc.state.snap_on = self.chk_snap.isChecked()
-        self.doc.state.snap_divisor = float(self.cb_snap.currentData())
+        state = self.doc.state
+        was_active = state.onset_snap and state.snap_on
+        state.snap_on = self.chk_snap.isChecked()
+        divisor = float(self.cb_snap.currentData())
+        state.onset_snap = divisor < 0
+        if not state.onset_snap:
+            state.snap_divisor = divisor
+        state.onset_radius_ms = self.onset_radius.value()
+        self.alignment.setRowVisible(self.onset_radius, state.onset_snap)
+        if was_active != (state.onset_snap and state.snap_on):
+            self.onsetChanged.emit()
         self.changed.emit()
 
     def _apply_bar_size(self, *_) -> None:

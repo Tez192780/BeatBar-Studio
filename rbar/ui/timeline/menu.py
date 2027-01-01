@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QApplication, QMenu
 from ...core import notes, tempo
 from ...i18n import tr, trf
 from ...model import Note
@@ -126,7 +126,8 @@ class TimelineMenu:
             if has_clip:
                 menu.addAction(self._command_text("粘贴到这里", "a_paste"), lambda: self._paste_at(pos))
                 menu.addSeparator()
-            menu.addAction(tr("在此添加音符"), lambda: self._add_at(ms, row))
+            note_ms = max(0.0, self.snap_note(self.x_to_ms(pos.x()), QApplication.keyboardModifiers()))
+            menu.addAction(tr("在此添加音符"), lambda: self._add_at(note_ms, row))
             if not st.has_range():
                 menu.addAction(tr("从这一点开始填充音符…"),
                                lambda: self.fillRequested.emit(ms, -1.0))

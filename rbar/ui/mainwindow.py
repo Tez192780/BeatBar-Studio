@@ -461,6 +461,10 @@ class MainWindow(QMainWindow):
             i18n.trf("频谱生成失败：{error}", error=msg), 10000))
         self.media.bpmReady.connect(self._auto_bpm_done)
         self.media.mixReady.connect(self._mix_ready)
+        self.panel_chart.onsetChanged.connect(self._sync_onsets)
+        self.media.onsetsReady.connect(self._onsets_ready)
+        self.media.onsetFailed.connect(lambda error: self.statusBar().showMessage(
+            i18n.trf("音头分析失败：{error}", error=error), 5000))
         self.media.spectraReady.connect(self._spectra_ready)
         self.media.restored.connect(self._media_restored)
         self.media.missingDecoder.connect(lambda: self.statusBar().showMessage(
@@ -1041,6 +1045,7 @@ class MainWindow(QMainWindow):
         self._push_beats()
         self.panel_export.refresh_estimate()
         self.timeline.set_audio(None, self.engine.duration_ms)
+        self._sync_onsets()
         project.effect_audio = None
         self.panel_effect.sync()
         self.spectrum.set_audio(None, sr)
@@ -1049,6 +1054,20 @@ class MainWindow(QMainWindow):
         self.refvideo.setVisible(self.a_ref.isChecked() and any(fs for _, fs in video))
 
         self.timeline.set_clips(self.media.clip_items(project))
+
+    def _sync_onsets(self):
+        self.timeline.set_onsets([])
+        st = self.doc.state
+        if not (st.onset_snap and st.snap_on):
+            self.media.cancel_onsets()
+        elif self.media.start_onsets(self.doc.project):
+            self.statusBar().showMessage(i18n.tr("正在分析音头…"), 3000)
+        else:
+            self.statusBar().showMessage(i18n.tr("导入音频后可吸附音头。"), 3000)
+
+    def _onsets_ready(self, times):
+        self.timeline.set_onsets(times)
+        self.statusBar().showMessage(i18n.trf("检测到 {n} 个音头", n=len(times)), 2500)
 
     def _mix_ready(self, mix, peaks):
         self.engine.install_mix(mix)
@@ -1183,7 +1202,7 @@ class MainWindow(QMainWindow):
             return
         st = self.doc.state
         if st.tap_quantize and st.snap_on:
-            pos = notes.snap(self.doc.project, pos, st.snap_divisor, clip)
+            pos = self.timeline.snap_note(pos, QApplication.keyboardModifiers())
         rows = self.doc.project.theme.active_rows()
         if not rows:
             return
@@ -1531,6 +1550,7 @@ class MainWindow(QMainWindow):
         self.spectrum.set_audio(None, 48000)
         self.timeline.set_spectrogram(None)
         self.timeline.reset_interaction()
+        self.timeline.set_onsets([])
         self.timeline.set_clips([])
         self.refvideo.set_clips([])
         self.refvideo.setVisible(False)
@@ -2136,6 +2156,8 @@ class MainWindow(QMainWindow):
             self.delete_selection()
         elif cid == "snap":
             st.snap_on = not st.snap_on
+            if st.onset_snap:
+                self._sync_onsets()
             self.panel_chart.refresh()
             self.statusBar().showMessage(
                 i18n.tr("吸附：开") if st.snap_on else i18n.tr("吸附：关"), 1500)

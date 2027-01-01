@@ -17,6 +17,8 @@ class EditorState:
 
     snap_on: bool = True
     snap_divisor: float = 4.0        # 每拍切多少格；4 = 十六分音符
+    onset_snap: bool = False
+    onset_radius_ms: int = 35
     current_lane: int = 0            # 当前绘制的行
     selected_effect: int = -1         # 选中的特效点序号（-1 = 无）
     selected_spec: int = -1           # 当前特效点内的单条特效

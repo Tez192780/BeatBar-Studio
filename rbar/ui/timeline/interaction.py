@@ -35,13 +35,13 @@ class TimelineInteraction:
         self.statusMessage.emit(tr("框选区间：拖动确定范围（右键可填充/设为循环）"))
         self.update()
 
-    def _start_paint(self, pos: QPoint, row: int) -> None:
+    def _start_paint(self, pos: QPoint, row: int, modifiers=Qt.NoModifier) -> None:
         """放置模式：按下即在该网格点放一个音符，拖动可连续刷。"""
         rows = self.rows()
         if not rows:
             return
         key = rows[row]
-        ms = max(0.0, self.snap(self.x_to_ms(pos.x())))
+        ms = max(0.0, self.snap_note(self.x_to_ms(pos.x()), modifiers, hint=True))
         self._painted_notes = []
         self._paint_row = row
         self._paint_key = key
@@ -271,7 +271,7 @@ class TimelineInteraction:
                 self._bg = None
         if note is None:
             if st.tool == "draw":
-                self._start_paint(pos, row)
+                self._start_paint(pos, row, ev.modifiers())
             elif st.tool == "range":
                 self._start_range(pos)
             else:
@@ -338,8 +338,13 @@ class TimelineInteraction:
             self.update()
             return
         if self._mode == "paint":
-            ms = max(0.0, self.snap(self.x_to_ms(pos.x())))
-            for t in self._grid_times(self._paint_last, ms):
+            ms = max(0.0, self.snap_note(self.x_to_ms(pos.x()), ev.modifiers(), hint=True))
+            if st.onset_snap:
+                bypass = not st.snap_on or ev.modifiers() & Qt.AltModifier
+                times = [] if bypass else self.onsets_in(self._paint_last, ms)
+            else:
+                times = self._grid_times(self._paint_last, ms)
+            for t in times:
                 self._paint_add(t)
             self._paint_last = ms
             self.statusMessage.emit(trf("放置音符：已放 {n} 个", n=self._paint_count))
@@ -367,7 +372,7 @@ class TimelineInteraction:
             anchor_orig = self._drag_orig.get(id(self._anchor))
             if anchor_orig is None:
                 return
-            new_t = self.snap(max(0.0, anchor_orig[0] + delta))
+            new_t = self.snap_note(max(0.0, anchor_orig[0] + delta), ev.modifiers(), hint=True)
             d_ms = new_t - anchor_orig[0]
             d_row = self.row_at(pos.y()) - self.row_at(self._press_pos.y()) if len(self.rows()) > 1 else 0
             for n in self.doc.selection:
@@ -384,6 +389,11 @@ class TimelineInteraction:
             return
 
         # 悬停
+        if st.onset_snap and st.tool == 'draw' and self._mouse_row >= 0 and pos.x() >= GUTTER:
+            self.snap_note(self._mouse_ms, ev.modifiers(), hint=True)
+        elif self._onset_hint:
+            self._onset_hint = None
+            self.update()
         if self.is_fx_row(pos.y()):
             idx, spec_index, part = self._fx_target(pos)
             self.setCursor(Qt.SizeHorCursor if part == "tail" else Qt.OpenHandCursor if idx >= 0 else Qt.ArrowCursor)
@@ -409,7 +419,14 @@ class TimelineInteraction:
         else:
             self.setCursor(Qt.ArrowCursor)
 
+    def leaveEvent(self, ev):  # noqa: N802
+        if self._onset_hint:
+            self._onset_hint = None
+            self.update()
+        super().leaveEvent(ev)
+
     def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        self._onset_hint = None
         mode = self._mode
         self._mode = ""
         self.setCursor(Qt.ArrowCursor)

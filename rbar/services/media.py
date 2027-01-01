@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..audio import decode_audio, estimate_bpm, estimate_offset, find_ffprobe, mix_clips, spectrogram
+from ..audio.analysis import clip_onsets
 from ..model import MediaClip, Project
 from ..video import extract_filmstrip, probe_audio_stream, probe_video
 from .tasks import Task
@@ -25,6 +26,8 @@ class MediaSession(QObject):
     warning = Signal(str)
     missingDecoder = Signal()
     spectraReady = Signal(object)
+    onsetsReady = Signal(object)
+    onsetFailed = Signal(str)
     mixReady = Signal(object, object)
     bpmReady = Signal(object, object)
     failed = Signal(str)
@@ -36,12 +39,13 @@ class MediaSession(QObject):
         self.peaks = {}
         self._keys = {}
         self._spec_cache = {}
+        self._onset_cache = {}
         self._generation = 0
         self._queue = []
         self.restore_failures = []
         self.bpm_requests = {}
         self.restoring = False
-        self.mix_task = self.spec_task = None
+        self.mix_task = self.spec_task = self.onset_task = None
 
     def reset(self):
         self._generation += 1
@@ -54,9 +58,10 @@ class MediaSession(QObject):
         self._keys.clear()
         self.peaks.clear()
         self._spec_cache.clear()
+        self._onset_cache.clear()
         self.sources.clear()
         self.films.clear()
-        self.mix_task = self.spec_task = None
+        self.mix_task = self.spec_task = self.onset_task = None
 
     def remember(self, path, result):
         samples, sr, _, film = result
@@ -192,6 +197,43 @@ class MediaSession(QObject):
                 key = (clip.path, id(samples), start, len(seg), sr)
                 yield clip, key, seg, sr
 
+    def cancel_onsets(self):
+        if self.onset_task is not None:
+            self.onset_task.cancel()
+            self.onset_task = None
+
+    def start_onsets(self, project: Project) -> bool:
+        self.cancel_onsets()
+        inputs = [(c.offset_ms, key, seg, sr) for c, key, seg, sr in self._audio_slices(project)]
+        if not inputs:
+            return False
+        previous = self._onset_cache.copy()
+
+        def work(is_cancelled):
+            cache, times = {}, []
+            for offset, key, seg, sr in inputs:
+                if is_cancelled():
+                    break
+                if key not in cache:
+                    cache[key] = previous[key] if key in previous else clip_onsets(seg, sr, is_cancelled=is_cancelled)
+                times.extend(offset + t for t in cache[key])
+            return cache, sorted(set(times))
+
+        def ready(result):
+            self.onset_task = None
+            self._onset_cache, times = result
+            self.onsetsReady.emit(times)
+
+        def failed(message):
+            self.onset_task = None
+            self.onsetFailed.emit(message.splitlines()[0])
+
+        self.onset_task = Task(work, parent=self, cancellable=True)
+        self.onset_task.done.connect(ready)
+        self.onset_task.failed.connect(failed)
+        self.onset_task.start()
+        return True
+
     def start_spectrogram(self, project: Project) -> bool:
         if self.spec_task is not None:
             return False
@@ -249,6 +291,7 @@ class MediaSession(QObject):
         if self.spec_task is not None:
             self.spec_task.cancel()
             self.spec_task = None
+        self.cancel_onsets()
         self._keys = keys
         self.mix_task = None
         if not inputs:

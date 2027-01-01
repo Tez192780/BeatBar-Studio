@@ -10,6 +10,35 @@ from .constants import GUTTER, BPM_H, RULER_H, FX_H, NOTE_W, PLAYHEAD, SEL, LOOP
 
 
 class OverlayPainting:
+    def _draw_onsets(self, p, w):
+        st = self.doc.state
+        if not (st.snap_on and st.onset_snap and self._onsets) or self._mode == 'clip':
+            return
+        p.save()
+        p.setClipRect(QRectF(GUTTER, 0, max(0, w - GUTTER), self.height()))
+        color = QColor('#70e5bc')
+        if self._audio_h():
+            previous = -10
+            for t in self.onsets_in(st.view_t0, self.x_to_ms(w)):
+                x = round(self.ms_to_x(t))
+                if x - previous >= 4:
+                    p.fillRect(x, round(self._audio_top()) + 2, 1, 7, color)
+                    if self._spec_on():
+                        p.fillRect(x, round(self._spec_top()) + 2, 1, 5, color)
+                    previous = x
+        if self._onset_hint and (st.tool == "draw" or self._mode == "drag"):
+            target, delta = self._onset_hint
+            x = round(self.ms_to_x(target))
+            p.setPen(QPen(color, 1, Qt.DashLine))
+            p.drawLine(x, BPM_H, x, round(self._spec_top() + self._spec_h()))
+            text = f'{delta:+.1f} ms'
+            p.setFont(self._small)
+            width = p.fontMetrics().horizontalAdvance(text) + 10
+            left = x + 4 if x + width + 4 < w else x - width - 4
+            p.fillRect(left, BPM_H, width, RULER_H, QColor('#153a35'))
+            p.drawText(QRectF(left, BPM_H, width, RULER_H), Qt.AlignCenter, text)
+        p.restore()
+
     def _draw_effect_cues(self, p: QPainter, w: int) -> None:
         # 特效点是可拖动的前景；改变起点或时长不应重建整条波形缓存。
         top, height = self._fx_top(), self._fx_h()
