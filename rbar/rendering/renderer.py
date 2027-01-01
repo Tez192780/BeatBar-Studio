@@ -6,6 +6,7 @@ import os
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QImage
 from ..model import Project
+from ..motion import at as motion_at
 from ..effect_types import NOTE_TRANSFORMS, SCREEN_EFFECTS
 from . import screen_effects
 from .geometry import BarGeometry
@@ -25,6 +26,7 @@ class BarRenderer(
     def __init__(self, project: Project):
         self.p = project
         self.frame_ms = 0.0
+        self.motion = project.render.motion
         self.note_transforms = []
         self.judge_scale = 1.0
         self._stat_source = None
@@ -105,6 +107,7 @@ class BarRenderer(
 
     def _render_bar(self, p, w, h, t_ms, effects):
         self.frame_ms = t_ms
+        self.motion = motion_at(self.rs, t_ms)
         self.note_transforms = [(frame, frame.spec.parameters()) for frame in effects
                                 if frame.spec.kind in NOTE_TRANSFORMS]
         self.judge_scale = self._collapse_scale(effects)

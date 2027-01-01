@@ -13,6 +13,7 @@ from dataclasses import dataclass, asdict, field
 from .core.history import UndoStack as UndoStack  # 原导入路径兼容
 from .encoding import AUDIO_RATES, VIDEO_FORMATS
 from .effect_types import EFFECT_DEFAULT_DUR, EFFECT_KINDS, EFFECT_TYPES, EASINGS, LAYERS
+from .motion import Motion
 from .keyframes import Keyframe, read_tracks
 from .storage import write_json
 from .theme import Theme
@@ -255,6 +256,8 @@ class RenderSettings:
     progress_border_w: float = 0.02       # 相对高度
     progress_border_color: str = "#ffffff"
     progress_border_alpha: float = 0.8
+    motion: Motion = field(default_factory=Motion)
+    motion_ranges: list[Motion] = field(default_factory=list)
     progress_mode: str = "beats"          # time | beats | seg_time | seg_beats
 
     def to_dict(self) -> dict:
@@ -264,10 +267,14 @@ class RenderSettings:
     def from_dict(d: dict) -> "RenderSettings":
         base = RenderSettings()
         for k, v in (d or {}).items():
-            if k == "stat_segments":
+            if k in ("stat_segments", "motion", "motion_ranges"):
                 continue                      # 嵌套对象单独反序列化
             if hasattr(base, k):
                 setattr(base, k, v)
+        base.motion = Motion.read((d or {}).get('motion'))
+        ranges = (d or {}).get('motion_ranges')
+        if isinstance(ranges, list):
+            base.motion_ranges = [m for item in ranges if (m := Motion.read(item)).start < m.end]
         segs = (d or {}).get("stat_segments")
         if isinstance(segs, list):
             base.stat_segments = [StatSegment.from_dict(x) for x in segs

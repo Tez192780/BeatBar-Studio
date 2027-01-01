@@ -122,20 +122,23 @@ class TrackGraph(QWidget):
 class CurveHandles(QWidget):
     changed = Signal(tuple)
 
-    def __init__(self):
+    def __init__(self, *, spatial=False):
         super().__init__()
+        self.spatial = spatial
         self.curve = BEZIER
         self.drag = None
         self.setFixedHeight(105)
         self.setCursor(Qt.PointingHandCursor)
 
     def point(self, x, y):
+        if self.spatial:
+            y = (1 - y) / 2
         return QPointF(12 + x * (self.width() - 24), self.height() - 12 - y * (self.height() - 24))
 
     def paintEvent(self, event):
         x1, y1, x2, y2 = self.curve
         a, b = self.point(x1, y1), self.point(x2, y2)
-        start, end = self.point(0, 0), self.point(1, 1)
+        start, end = self.point(0, 0), self.point(1, 0 if self.spatial else 1)
         with QPainter(self) as p:
             p.fillRect(self.rect(), QColor('#10161f'))
             p.setRenderHint(QPainter.Antialiasing)
@@ -161,7 +164,8 @@ class CurveHandles(QWidget):
         curve = list(self.curve)
         x = (event.position().x() - 12) / (self.width() - 24)
         y = 1 - (event.position().y() - 12) / (self.height() - 24)
-        curve[self.drag:self.drag+2] = (round(max(0, min(1, x)), 4), round(max(0, min(1, y)), 4))
+        y = max(0, min(1, y))
+        curve[self.drag:self.drag+2] = (round(max(0, min(1, x)), 4), round(1 - y * 2 if self.spatial else y, 4))
         self.changed.emit(tuple(curve))
 
     def mouseReleaseEvent(self, event):

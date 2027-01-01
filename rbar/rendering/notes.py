@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QPen
+from PySide6.QtGui import QPainter, QPainterPath, QPainterPathStroker, QPen
 from ..model import Note
 from ..theme import GhostStyle, JudgeStyle, NoteStyle
 from .colors import paint_brush
@@ -15,7 +15,7 @@ class NoteLayer:
     # ----------------------------------------------------------------- 音符
     def _visible(self, t_ms: float, w: float) -> list[Note]:
         speed = self.speed(w)
-        traverse = (w / speed) * 1000.0
+        traverse = (w / speed) * 1000.0 / min(self.motion.left, self.motion.right, 1.)
         lo = t_ms - traverse - float(self.p.chart.max_dur) - 200.0
         hi = t_ms + traverse + 200.0
         return self.p.chart.in_range(lo, hi)
@@ -32,7 +32,6 @@ class NoteLayer:
             return
         pad = h * 0.8
         x_lo, x_hi = -pad, w + pad
-        speed = self.speed(w)
         ghost_r = self.ghost_radius(h, gs)
         # 每种类型只解析一次颜色 / 只建一次画笔
         sig = tuple((k, s.color, s.outline, round(float(s.size), 4), round(float(s.glow), 4),
@@ -50,7 +49,7 @@ class NoteLayer:
         for n in visible:
             if n.dur > 0:
                 st = th.styles.get(n.type) or th.style(n.type)
-                self._draw_hold_note(p, w, h, t_ms, n, st, jx, speed)
+                self._draw_hold_note(p, w, h, t_ms, n, st, jx)
 
         # 先画“已越过判定点”的残影，再画正常音符，保证当前音符在最上层
         for phase in (0, 1):
@@ -59,7 +58,7 @@ class NoteLayer:
                     continue
                 side = self.side_of(n)
                 x = self.note_x(n.t, t_ms, w, side)
-                y = self.lane_y(n.lane, h)
+                y = self.path_y(n.lane, h, x, w, side)
                 st = th.styles.get(n.type) or th.style(n.type)
                 r = self.note_radius(h, st)
                 dt = t_ms - n.t
@@ -120,26 +119,26 @@ class NoteLayer:
         n: Note,
         st: NoteStyle,
         jx: float,
-        speed: float,
     ) -> None:
         """长条专用：头部命中后钉在判定点，身体缩短到 0 才消失。"""
         if t_ms >= n.end:
             return
         side = self.side_of(n)
-        y = self.lane_y(n.lane, h)
+        y = self.path_y(n.lane, h, jx, w, side)
         r = self.note_radius(h, st)
         pad = h * 0.8
         x_lo, x_hi = -pad, w + pad
         if t_ms >= n.t:
             # 活动中的长条：头固定在判定点保持原样，尾巴继续向判定点移动。
-            xt = jx + side * (n.end - t_ms) / 1000.0 * speed
+            xt = self.note_x(n.end, t_ms, w, side)
             if not (max(jx, xt) < x_lo or min(jx, xt) > x_hi):
                 self._draw_hold(p, st, jx, y, r, n, t_ms, w, side, jx, h)
             self._draw_note(p, st, jx, y, r, 1.0)
             return
         # 还没命中：正常滚动，头在判定点右侧。
-        x = jx + side * (n.t - t_ms) / 1000.0 * speed
-        xt = jx + side * (n.end - t_ms) / 1000.0 * speed
+        x = self.note_x(n.t, t_ms, w, side)
+        y = self.path_y(n.lane, h, x, w, side)
+        xt = self.note_x(n.end, t_ms, w, side)
         if max(x, xt) < x_lo or min(x, xt) > x_hi:
             return
         js = self.th.judge
@@ -150,6 +149,7 @@ class NoteLayer:
     def _approaching_note(self, p, st, note, x, y, r, h, hit, hold_width=None):
         alpha, scale, rotation = 1., 1., 0.
         distance = max(0., min(1., (note.t - self.frame_ms) / max(1, 1000 * self.rs.approach_s)))
+        rotation += self.motion.spin * distance * self.side_of(note)
         for frame, params in self.note_transforms:
             spec = frame.spec
             if spec.note_type and spec.note_type != note.type:
@@ -230,7 +230,23 @@ class NoteLayer:
         thick = max(2.0, r * 0.9)
         rect = QRectF(lo, y - thick * 0.5, max(thick, hi - lo), thick)
         path = QPainterPath()
-        path.addRoundedRect(rect, thick * 0.5, thick * 0.5)
+        if self.motion.kind == 'line':
+            path.addRoundedRect(rect, thick * 0.5, thick * 0.5)
+        else:
+            # Bound the number of samples even for a hold extending far offscreen.
+            tail = max(-h, min(w + h, xt))
+            delta = y - self.path_y(n.lane, h, x, w, side)
+            steps = max(4, min(160, round(abs(tail - x) / max(1., w) * 120 * self.motion.cycles)))
+            path.moveTo(x, y)
+            for i in range(1, steps + 1):
+                px = x + (tail - x) * i / steps
+                path.lineTo(px, self.path_y(n.lane, h, px, w, side) + delta)
+            stroke = QPainterPathStroker()
+            stroke.setWidth(thick)
+            stroke.setCapStyle(Qt.RoundCap)
+            stroke.setJoinStyle(Qt.RoundJoin)
+            path = stroke.createStroke(path)
+            rect = path.boundingRect()
         p.setPen(Qt.NoPen)
         p.setBrush(paint_brush(st.color, rect, t_ms, 0.55))
         p.drawPath(path)

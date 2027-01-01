@@ -56,7 +56,19 @@ class BarGeometry:
         dt = float(t_note) - float(t_now)
         k = float(self.rs.post_speed) if (post and dt < 0.0) else 1.0
         k = max(0.05, min(20.0, k))
+        if post:
+            k *= self.motion.speed(side)
         return self.judge_x(w) + side * dt / 1000.0 * self.speed(w) * k
+
+    def path_y(self, lane, h, x, w, side):
+        base = self.lane_y(lane, h)
+        if self.motion.kind == 'line':
+            return base
+        jx = self.judge_x(w)
+        progress = (x - jx) * side / max(1., w - jx if side > 0 else jx)
+        if self.motion.kind == 'fan':
+            base = h * .5
+        return base + h * self.motion.offset(progress, lane)
 
     def content_h(self, h: float) -> float:
         """内容（音符 / 文字）的尺寸基准高度。

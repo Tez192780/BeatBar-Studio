@@ -181,14 +181,15 @@ def note_trails(renderer, p, w, h, t_ms, u, power, color, spec, params):
         x = renderer.note_x(note.t, t_ms, w, side)
         if not 0 <= x <= w:
             continue
-        y = renderer.lane_y(note.lane, h)
+        y = renderer.path_y(note.lane, h, x, w, side)
         radius = renderer.note_radius(h, style)
         alpha = envelope * min(1, (note.t - t_ms) / 140)
         if spec.kind == 'copies':
             for i in range(params['count'], 0, -1):
                 fraction = i / (params['count'] + 1)
-                center = x + side * renderer.speed(w) * i * params['spacing'] / 1000
-                path = shape_path(center, y, radius * (1 - .75 * fraction), style.shape)
+                center = renderer.note_x(note.t + i * params['spacing'], t_ms, w, side)
+                cy = renderer.path_y(note.lane, h, center, w, side)
+                path = shape_path(center, cy, radius * (1 - .75 * fraction), style.shape)
                 p.fillPath(path, qc(color, alpha * (1 - fraction) ** 1.5))
         elif spec.kind == 'dust':
             particles = _shards(params['seed'] + int(note.t), params['count'])
