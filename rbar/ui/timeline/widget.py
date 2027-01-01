@@ -230,6 +230,7 @@ class TimelineWidget(
         if self._candidates:
             self._draw_candidates(p, w)
         self._draw_clip_snap_guide(p, h)
+        self._draw_animation_marks(p, w)
         self._draw_range(p, w, h)
         self._draw_rubber(p)
         self._draw_loop(p, w, h)

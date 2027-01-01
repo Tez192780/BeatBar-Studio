@@ -28,6 +28,7 @@ class BarRenderer(
         self.p = project
         self.frame_ms = 0.0
         self.motion = project.render.motion
+        self.track_index = None
         self._frame_render = self._frame_theme = None
         self.note_transforms = []
         self.judge_scale = 1.0
@@ -98,7 +99,19 @@ class BarRenderer(
             p.setCompositionMode(QPainter.CompositionMode_Source)
             p.fillRect(rect, Qt.transparent)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        # 画面震动：清屏之后再位移，保证边缘不会留下未擦除的残像
+        if self.rs.vertical:
+            p.save()
+            try:
+                p.translate(w, 0)
+                p.rotate(90)
+                self._oriented(p, h, w, t_ms)
+            finally:
+                p.restore()
+        else:
+            self._oriented(p, w, h, t_ms)
+
+    def _oriented(self, p, w, h, t_ms):
+        rect = QRectF(0, 0, w, h)
         effects = self._active_effects(t_ms)
         filters = [frame for frame in effects if frame.spec.kind in SCREEN_EFFECTS]
         if filters:
@@ -126,6 +139,23 @@ class BarRenderer(
     def _paint_layers(self, p, w, h, t_ms, effects):
         self.frame_ms = t_ms
         self.motion = motion_at(self.rs, t_ms)
+        count = self.motion.lanes
+        if count == 1:
+            self._paint_track(p, w, h, t_ms, effects)
+            return
+        for index in range(count):
+            self.track_index = index
+            p.save()
+            try:
+                p.translate(0, index * h / count)
+                p.setClipRect(QRectF(0, 0, w, h / count), Qt.IntersectClip)
+                self._paint_track(p, w, h / count, t_ms, effects)
+            finally:
+                self.track_index = None
+                p.restore()
+        self._draw_overlays(p, w, h, t_ms)
+
+    def _paint_track(self, p, w, h, t_ms, effects):
         self.note_transforms = [(frame, frame.spec.parameters()) for frame in effects
                                 if frame.spec.kind in NOTE_TRANSFORMS]
         self.judge_scale = self._collapse_scale(effects)
@@ -178,6 +208,7 @@ class BarRenderer(
         if note_alpha < 0.999:
             p.setOpacity(1.0)
         self._draw_judge_layers(p, w, h, t_ms, post)
-        self._draw_overlays(p, w, h, t_ms)
+        if self.track_index is None:
+            self._draw_overlays(p, w, h, t_ms)
         self._draw_effects(p, w, h, t_ms, effects)
         p.restore()

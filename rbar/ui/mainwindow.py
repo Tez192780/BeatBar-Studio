@@ -1988,7 +1988,10 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            export_still(self.doc.project, self.position_ms, path, ex.width, ex.height, ex.supersample)
+            w, h = ex.width, ex.height
+            if self.doc.project.render.vertical and h <= w / 4:
+                w, h = h, w
+            export_still(self.doc.project, self.position_ms, path, w, h, ex.supersample)
             self.statusBar().showMessage(i18n.trf("已导出图片：{path}", path=path), 8000)
             if ex.open_after:
                 self._open_folder(os.path.dirname(os.path.abspath(path)))

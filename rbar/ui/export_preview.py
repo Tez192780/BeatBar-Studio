@@ -228,10 +228,14 @@ class ExportPreview(QDialog):
         self.strip_box.hide()
         ratio = max(.2, original.render.width / max(1, original.render.height))
         width = original_size[0] if original_size[1] <= original_size[0] / 4 else original.render.width
+        if original.render.vertical and not self.composite and original_size[1] <= original_size[0] / 4:
+            self.size_box.setCurrentIndex(self.sizes.index((1080, 1920)))
         for w in dict.fromkeys((width, original.render.width, 1280, 1920, 2560, 3840)):
             w = max(2, int(w) // 2 * 2)
             h = max(2, round(w / ratio / 2) * 2)
             if h <= 4320:
+                if original.render.vertical:
+                    w, h = h, w
                 self.strip_box.addItem(f'{w} × {h}', (w, h))
         self.strip_box.currentIndexChanged.connect(self._resize_canvas)
         self.crop = QCheckBox(tr('仅条带尺寸'))

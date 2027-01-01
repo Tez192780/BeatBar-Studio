@@ -1549,7 +1549,7 @@ _TABLE: dict[str, tuple[str, str]] = {
     "波浪周期": ("波の周期", "Wave cycles"),
     "左侧速度": ("左からの速度", "From left"),
     "右侧速度": ("右からの速度", "From right"),
-    "区间路径优先于默认路径。左、右速度按音符进入的一侧生效，不改变命中时间。": ("区間の経路を優先します。左右の速度は進入方向に対応し、判定時刻は変わりません。", "Ranges override the default. Speeds apply to the entry side without changing hit times."),
+    "区间路径优先于默认路径。速度按音符进入的一侧生效，不改变命中时间。": ("区間の経路を優先します。速度は進入方向に対応し、判定時刻は変わりません。", "Ranges override the default. Speeds apply to the entry side without changing hit times."),
     "默认路径": ("標準経路", "Default path"),
     "全局参数自动化…": ("グローバルオートメーション…", "Global automation…"),
     "全局参数自动化": ("グローバルオートメーション", "Global automation"),
@@ -1597,6 +1597,13 @@ _TABLE: dict[str, tuple[str, str]] = {
     "作者": ("作者", "Author"),
     "确认替换已安装的同名扩展包？": ("既存の同名パックを置換しますか？", "Replace the installed pack with this name?"),
     "移除本机扩展包？已应用的内容不受影响。": ("このパックを削除しますか？適用済みの内容は変わりません。", "Remove this pack? Previously applied items will not change."),
+    "竖轴（全程）": ("縦軸（全体）", "Vertical axis (whole chart)"),
+    "判定轨道数": ("判定レーン数", "Judgment lanes"),
+    "类型分轨": ("種類の割り当て", "Route note type"),
+    "上侧速度": ("上からの速度", "From top"),
+    "下侧速度": ("下からの速度", "From bottom"),
+    "下→上": ("下→上", "Bottom to top"),
+    "上→下": ("上→下", "Top to bottom"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

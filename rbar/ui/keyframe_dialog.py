@@ -182,8 +182,9 @@ class EffectPreview(QWidget):
 
     def paintEvent(self, event):
         rs = self.renderer.rs
-        factor = min(self.width() / max(1, rs.width), self.height() / max(1, rs.height))
-        width, height = rs.width * factor, rs.height * factor
+        width, height = (rs.height, rs.width) if rs.vertical else (rs.width, rs.height)
+        factor = min(self.width() / max(1, width), self.height() / max(1, height))
+        width, height = width * factor, height * factor
         with QPainter(self) as p:
             p.fillRect(self.rect(), QColor('#080e18'))
             p.translate((self.width() - width) / 2, (self.height() - height) / 2)
@@ -366,9 +367,14 @@ class CurveEditor(QDialog):
         self._insert(time, value)
 
     def _insert(self, time, value):
-        time = round(time, 9 if self.absolute else 4)
+        time = round(time * self.resolution) / self.resolution if self.absolute else round(time, 4)
         points = list(self.graph.track)
         index = sum(frame.time < time for frame in points)
+        if self.absolute:
+            for i in (index - 1, index):
+                if 0 <= i < len(points) and abs(points[i].time - time) < .5 / self.resolution:
+                    self._select(i)
+                    return
         if index < len(points) and points[index].time == time:
             self._select(index)
             return

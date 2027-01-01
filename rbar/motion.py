@@ -1,5 +1,5 @@
 """Spatial note paths. Progress zero always denotes the judgment point."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 KINDS = {'line': '直线', 'arc': '弧线', 'wave': '波浪', 'fan': '汇聚', 'bezier': '贝塞尔'}
@@ -8,6 +8,8 @@ KINDS = {'line': '直线', 'arc': '弧线', 'wave': '波浪', 'fan': '汇聚', '
 @dataclass
 class Motion:
     kind: str = 'line'
+    lanes: int = 1
+    routing: dict[str, int] = field(default_factory=dict)
     amplitude: float = 23.
     cycles: float = 1.
     spin: float = 0.
@@ -29,11 +31,19 @@ class Motion:
             v = raw.get(key)
             if type(v) in (float, int) and lo <= v <= hi:
                 setattr(result, key, v)
+        if type(raw.get('lanes')) is int and 1 <= raw['lanes'] <= 4:
+            result.lanes = raw['lanes']
+        if isinstance(raw.get('routing'), dict):
+            result.routing = {key: lane for key, lane in raw['routing'].items()
+                              if isinstance(key, str) and type(lane) is int and 0 <= lane < 4}
         curve = raw.get('curve')
         if (isinstance(curve, (tuple, list)) and len(curve) == 4 and
                 all(type(v) in (int, float) and (-1 if i % 2 else 0) <= v <= 1 for i, v in enumerate(curve))):
             result.curve = tuple(curve)
         return result
+
+    def lane(self, note):
+        return self.routing.get(note.type, note.lane) % self.lanes
 
     def speed(self, side):
         return self.left if side < 0 else self.right

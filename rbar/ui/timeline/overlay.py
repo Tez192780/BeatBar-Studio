@@ -197,6 +197,34 @@ class OverlayPainting:
                 p.drawPath(tri)
         p.setRenderHint(QPainter.Antialiasing, False)
 
+    def _draw_animation_marks(self, p, w):
+        """Small ruler marks only on projects with animation; no permanent extra track."""
+        rs = self.doc.project.render
+        auto = rs.automation
+        if not (rs.motion_ranges or auto.tracks):
+            return
+        p.save()
+        p.setClipRect(QRectF(GUTTER, BPM_H, max(0, w - GUTTER), RULER_H))
+        y = BPM_H + RULER_H - 2
+        for segment in rs.motion_ranges:
+            left, right = self.ms_to_x(segment.start), self.ms_to_x(segment.end)
+            if right < GUTTER or left > w:
+                continue
+            p.fillRect(QRectF(max(GUTTER, left), y, min(w, right) - max(GUTTER, left), 2), QColor('#a68dea'))
+            for x in (left, right):
+                if GUTTER <= x <= w:
+                    p.fillRect(QRectF(x - 1, y - 5, 2, 7), QColor('#c2b2ff'))
+        p.setBrush(QColor('#6ce0c7'))
+        p.setPen(Qt.NoPen)
+        for name, track in auto.tracks.items():
+            if name in auto.disabled:
+                continue
+            for frame in track:
+                x = self.ms_to_x(frame.time * auto.duration)
+                if GUTTER <= x <= w:
+                    p.drawEllipse(QPointF(x, y - 2), 2., 2.)
+        p.restore()
+
     # -- 框选
     def _draw_rubber(self, p: QPainter) -> None:
         if self._rubber is None:

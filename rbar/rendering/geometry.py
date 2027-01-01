@@ -35,7 +35,12 @@ class BarGeometry:
         rows = max(1, len(self.th.active_rows()))
         return -1 if (n.lane % max(2, rows)) % 2 == 1 else 1
 
+    def in_track(self, note):
+        return self.track_index is None or self.motion.lane(note) == self.track_index
+
     def lane_y(self, lane: int, h: float) -> float:
+        if self.track_index is not None or self.motion.kind == 'fan':
+            return h * .5
         rows = self.th.active_rows()
         n = len(rows)
         spread = max(0.0, min(0.85, float(self.rs.vspread)))

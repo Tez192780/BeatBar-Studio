@@ -18,7 +18,8 @@ class NoteLayer:
         traverse = (w / speed) * 1000.0 / min(self.motion.left, self.motion.right, 1.)
         lo = t_ms - traverse - float(self.p.chart.max_dur) - 200.0
         hi = t_ms + traverse + 200.0
-        return self.p.chart.in_range(lo, hi)
+        visible = self.p.chart.in_range(lo, hi)
+        return visible if self.track_index is None else [n for n in visible if self.in_track(n)]
 
     def _draw_notes(self, p: QPainter, w: float, h: float, t_ms: float) -> None:
         rs = self.rs

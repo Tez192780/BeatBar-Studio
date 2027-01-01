@@ -184,6 +184,8 @@ def bar_rect(project: Project, w: float, h: float) -> tuple[float, float, float,
     """
     rs = project.render
     ar = max(0.2, float(rs.width) / max(1.0, float(rs.height)))
+    if rs.vertical:
+        ar = 1 / ar
     bw = float(w)
     bh = bw / ar
     if bh > h:

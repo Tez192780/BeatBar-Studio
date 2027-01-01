@@ -28,6 +28,22 @@ class MotionTest(unittest.TestCase):
                 self.assertEqual(r.path_y(1, 50, r.judge_x(800), 800, side), 25)
         self.assertEqual(p.chart.notes[1].end, 2000)
 
+    def test_vertical_and_independent_judges(self):
+        p = Project()
+        p.render.motion = Motion(lanes=2, routing={'cyan': 1, 'magenta': 0})
+        p.chart.add_many([Note(1000, 'cyan', 0), Note(1300, 'magenta', 1)])
+        r = BarRenderer(p)
+        r.track_index = 1
+        self.assertEqual(r._judge_target(1010)[0].type, 'cyan')
+        self.assertEqual([n.type for n in r._visible(1050, 640)], ['cyan'])
+        r.track_index = 0
+        self.assertNotEqual(r._judge_target(1010)[0], p.chart.notes[0])
+        p.render.vertical = True
+        img = render_frame_image(p, 1010, 80, 1280)
+        self.assertGreater(img.pixelColor(20, 640).alpha(), 100)
+        self.assertGreater(img.pixelColor(60, 640).alpha(), 100)
+        self.assertEqual(p.render, type(p.render).from_dict(p.render.to_dict()))
+
     def test_dialog_and_undo(self):
         p = Project()
         win = MainWindow(project=p)

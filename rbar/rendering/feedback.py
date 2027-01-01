@@ -23,6 +23,8 @@ class HitFeedback:
         best_hit, best_hit_dt = None, 1e18
         best_future, best_future_dt = None, 1e18
         for n in self.p.chart.near(t_ms, near_span):
+            if not self.in_track(n):
+                continue
             dt = t_ms - n.t
             if 0.0 <= dt <= float(js.flash_ms):
                 if dt < best_hit_dt:
@@ -88,6 +90,8 @@ class HitFeedback:
         """当前时间前后最近的两颗音符（用于把胶囊相位锚在「Beat 到达」上）。"""
         prev_note = next_note = None
         for n in self.p.chart.near(t_ms, 6000.0):
+            if not self.in_track(n):
+                continue
             if n.t <= t_ms:
                 if prev_note is None or n.t > prev_note.t:
                     prev_note = n

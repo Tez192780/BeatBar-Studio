@@ -1,9 +1,10 @@
 """Draft per-section note paths. Time edits remain separate from visual changes."""
 import copy
+import math
 from dataclasses import replace
 
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
                                QPushButton, QSlider, QVBoxLayout)
 
 from ..i18n import tr
@@ -28,8 +29,8 @@ class MotionDialog(QDialog):
         self.preview = EffectPreview(self.draft)
         root.addWidget(self.preview)
         self.scrub = QSlider(Qt.Horizontal)
-        self.scrub.setRange(0, 10000)
-        self.scrub.setValue(round(editor.position_ms / self.duration * 10000))
+        self.scrub.setRange(0, min(86400000, math.ceil(self.duration)))
+        self.scrub.setValue(round(editor.position_ms))
         self.time = QLabel()
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
@@ -51,6 +52,21 @@ class MotionDialog(QDialog):
         root.addWidget(_row(self.section, add, self.remove))
         form = self.form = QFormLayout()
         root.addLayout(form)
+        self.vertical = QCheckBox(tr('竖轴（全程）'))
+        self.vertical.setChecked(self.rs.vertical)
+        self.vertical.toggled.connect(self._change)
+        self.lanes = QComboBox()
+        for number in range(1, 5):
+            self.lanes.addItem(str(number), number)
+        self.lanes.currentIndexChanged.connect(self._change)
+        form.addRow(tr('判定轨道数'), _row(self.lanes, self.vertical))
+        self.source, self.target = QComboBox(), QComboBox()
+        for key in self.draft.theme.active_rows():
+            self.source.addItem(self.draft.theme.styles[key].name, key)
+        self.source.currentIndexChanged.connect(self._routing)
+        self.target.currentIndexChanged.connect(self._route)
+        self.assignment = _row(self.source, QLabel('→'), self.target)
+        form.addRow(tr('类型分轨'), self.assignment)
         self.kind = QComboBox()
         for key, name in KINDS.items():
             self.kind.addItem(tr(name), key)
@@ -68,7 +84,7 @@ class MotionDialog(QDialog):
             field.valueChanged.connect(self._change)
             form.addRow(title, field)
             self.fields[key] = field
-        hint = QLabel(tr('区间路径优先于默认路径。左、右速度按音符进入的一侧生效，不改变命中时间。'))
+        hint = QLabel(tr('区间路径优先于默认路径。速度按音符进入的一侧生效，不改变命中时间。'))
         hint.setWordWrap(True)
         root.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -96,6 +112,7 @@ class MotionDialog(QDialog):
         self.loading = True
         self.current = self.rs.motion_ranges[index - 1] if index else self.rs.motion
         self.remove.setEnabled(bool(index))
+        self.lanes.setCurrentIndex(self.current.lanes - 1)
         self.kind.setCurrentIndex(self.kind.findData(self.current.kind))
         for key, field in self.fields.items():
             field.setValue(getattr(self.current, key))
@@ -103,7 +120,7 @@ class MotionDialog(QDialog):
         self.handles.update()
         self.loading = False
         if index:
-            self.scrub.setValue(round(self.current.start / self.duration * 10000))
+            self.scrub.setValue(math.ceil(self.current.start))
         self._change()
 
     def _add(self):
@@ -112,7 +129,7 @@ class MotionDialog(QDialog):
             if (a, b) == (item.start, item.end):
                 self.section.setCurrentIndex(i)
                 return
-        self.rs.motion_ranges.append(replace(self.current, start=a, end=b))
+        self.rs.motion_ranges.append(replace(self.current, start=a, end=b, routing=self.current.routing.copy()))
         self._sections(len(self.rs.motion_ranges))
 
     def _remove(self):
@@ -132,9 +149,34 @@ class MotionDialog(QDialog):
         self.handles.update()
         self._preview()
 
+    def _routing(self):
+        self.target.blockSignals(True)
+        self.target.clear()
+        self.target.addItem(tr('自动'), -1)
+        for i in range(self.current.lanes):
+            self.target.addItem(str(i + 1), i)
+        lane = self.current.routing.get(self.source.currentData(), -1)
+        self.target.setCurrentIndex(lane % self.current.lanes + 1 if lane >= 0 else 0)
+        self.target.blockSignals(False)
+
+    def _route(self):
+        key, lane = self.source.currentData(), self.target.currentData()
+        if lane < 0:
+            self.current.routing.pop(key, None)
+        else:
+            self.current.routing[key] = lane
+        self._preview()
+
     def _change(self):
         if self.loading:
             return
+        self.rs.vertical = self.vertical.isChecked()
+        self.preview.setFixedHeight(180 if self.rs.vertical else 92)
+        self.form.labelForField(self.fields['left']).setText(tr('上侧速度') if self.rs.vertical else tr('左侧速度'))
+        self.form.labelForField(self.fields['right']).setText(tr('下侧速度') if self.rs.vertical else tr('右侧速度'))
+        self.current.lanes = self.lanes.currentData()
+        self.form.setRowVisible(self.assignment, self.current.lanes > 1)
+        self._routing()
         self.current.kind = self.kind.currentData()
         for key, field in self.fields.items():
             setattr(self.current, key, field.value())
@@ -144,7 +186,7 @@ class MotionDialog(QDialog):
         self._preview()
 
     def _preview(self):
-        self.preview.time = self.scrub.value() * self.duration / 10000
+        self.preview.time = self.scrub.value()
         self.time.setText(fmt_time(self.preview.time))
         self.preview.update()
 
@@ -158,7 +200,7 @@ class MotionDialog(QDialog):
             self.timer.stop()
 
     def _tick(self):
-        self.scrub.setValue(round((self.begin + self.clock.elapsed() % max(1, self.span)) * 10000 / self.duration))
+        self.scrub.setValue(round(self.begin + self.clock.elapsed() % max(1, self.span)))
 
     def done(self, result):
         self.timer.stop()

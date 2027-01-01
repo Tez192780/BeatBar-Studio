@@ -94,6 +94,42 @@ class CompositeTest(unittest.TestCase):
         self.assertFalse(alpha[:y].any())
         self.assertFalse(alpha[y+h:].any())
 
+    def test_portable_project_to_animated_vertical_video(self):
+        from rbar.automation import Automation
+        from rbar.keyframes import Keyframe
+        from rbar.model import Note
+        from rbar.motion import Motion
+        from rbar.services.resources import bundle_data, package
+        from rbar.services.media import MediaSession
+        import shutil
+
+        source = self.root / 'local-source.mp4'
+        shutil.copyfile(self.src, source)
+        p = self.p
+        for clip in p.clips:
+            clip.path = str(source)
+        p.chart.add_many([Note(400, dur=550), Note(500, 'magenta', 1)])
+        p.render.vertical = True
+        p.render.motion = Motion(kind='arc', lanes=2)
+        p.render.automation = Automation(2000, {'judge': (Keyframe(0, 30), Keyframe(1, 60))})
+        p.export.bar_scale = 1.
+        p.export.width, p.export.height = 180, 320
+        p.export.bar_x = .5
+        data, files = bundle_data(p)
+        dest = package(self.root, 'portable', data, files, is_cancelled=lambda: False)
+        source.rename(self.root / 'offline.mp4')
+        restored = Project.load(str(Path(dest, 'BeatBar.rbarproj')))
+        decoded = MediaSession.decode(restored.clips[0].path, True, self.ff, True, is_cancelled=lambda: False)
+        self.assertTrue(decoded[3].count)
+        self.assertTrue(len(decoded[0]))
+        for composite, ext in [(True, 'mp4'), (False, 'mov')]:
+            path = str(Path(dest, 'vertical.' + ext))
+            output = export_video(restored, path, composite=composite)
+            self.assertEqual(output.frames, 14)
+            stream = self._probe(path)[0]
+            self.assertEqual((stream['width'], stream['height']), (180, 320))
+        self.assertEqual(layout_rect(restored, 180, 320), (80, 0, 20, 320))
+
     def test_encoding_options(self):
         ex = self.p.export
         ex.t_end = 800

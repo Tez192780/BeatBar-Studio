@@ -258,6 +258,7 @@ class RenderSettings:
     progress_border_color: str = "#ffffff"
     progress_border_alpha: float = 0.8
     automation: Automation = field(default_factory=Automation)
+    vertical: bool = False
     motion: Motion = field(default_factory=Motion)
     motion_ranges: list[Motion] = field(default_factory=list)
     progress_mode: str = "beats"          # time | beats | seg_time | seg_beats
@@ -273,6 +274,7 @@ class RenderSettings:
                 continue                      # 嵌套对象单独反序列化
             if hasattr(base, k):
                 setattr(base, k, v)
+        base.vertical = base.vertical is True
         base.automation = Automation.read((d or {}).get('automation'))
         base.motion = Motion.read((d or {}).get('motion'))
         ranges = (d or {}).get('motion_ranges')

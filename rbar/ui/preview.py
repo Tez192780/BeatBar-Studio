@@ -66,6 +66,8 @@ class PreviewWidget(QWidget):
         aw = max(1.0, self.width() - 16.0)
         ah = max(1.0, self.height() - 24.0)
         ar = rs.width / max(1.0, rs.height)
+        if rs.vertical:
+            ar = 1 / max(.2, ar)
         w = aw
         h = w / ar
         if h > ah:
@@ -104,9 +106,13 @@ class PreviewWidget(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRect(r)
             p.setPen(QColor("#5b6470"))
-            p.drawText(QRectF(r.left(), r.bottom() + 2, r.width(), 20), Qt.AlignLeft | Qt.AlignVCenter,
-                       f"{tr('预览')} {rs.width}×{rs.height}  ·  "
-                       f"{tr({'rtl': '右→左', 'ltr': '左→右', 'converge': '双侧汇聚'}.get(rs.flow, rs.flow))}"
+            size = f'{rs.height}×{rs.width}' if rs.vertical else f'{rs.width}×{rs.height}'
+            flow = {'rtl': '右→左', 'ltr': '左→右', 'converge': '双侧汇聚'}
+            if rs.vertical:
+                flow.update(rtl=tr('下→上'), ltr=tr('上→下'))
+            p.drawText(QRectF(8, r.bottom() + 2, self.width() - 16, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       f"{tr('预览')} {size}  ·  "
+                       f"{tr(flow.get(rs.flow, rs.flow))}"
                        f"  ·  {tr('流速')} {rs.approach_s:g}s")
         p.end()
         dt = _t.perf_counter() - t0
@@ -125,7 +131,10 @@ class PreviewWidget(QWidget):
         r = self._bar_rect()
         if r.width() <= 1:
             return
-        k = (ev.position().x() - r.left()) / r.width()
+        if self.doc.project.render.vertical:
+            k = (ev.position().y() - r.top()) / max(1., r.height())
+        else:
+            k = (ev.position().x() - r.left()) / r.width()
         k = max(0.0, min(1.0, k))
         jx = self.doc.project.render.judge_ratio
         # 大约把鼠标位置当成判定点位置来估算时间
