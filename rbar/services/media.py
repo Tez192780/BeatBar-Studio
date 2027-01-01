@@ -197,6 +197,21 @@ class MediaSession(QObject):
                 key = (clip.path, id(samples), start, len(seg), sr)
                 yield clip, key, seg, sr
 
+    def analysis_inputs(self, project, start, end):
+        """Freeze clip coordinates before a worker sees sample views. Pad selection edges."""
+        from ..core.tempo import timeline_map
+        inputs = []
+        for clip, _, seg, sr in self._audio_slices(project):
+            a, b = max(start, clip.offset_ms), min(end, clip.end_ms())
+            if b <= a:
+                continue
+            lo = max(0, round((a - clip.offset_ms - 200) * sr / 1000))
+            hi = round((b - clip.offset_ms + 200) * sr / 1000)
+            if lo < len(seg):
+                inputs.append((clip.id, seg[lo:hi], sr, clip.offset_ms + lo * 1000 / sr,
+                               a, b, timeline_map(clip)))
+        return inputs
+
     def cancel_onsets(self):
         if self.onset_task is not None:
             self.onset_task.cancel()

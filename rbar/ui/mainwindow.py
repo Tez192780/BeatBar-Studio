@@ -37,7 +37,7 @@ from .. import APP_NAME, __version__
 from .. import i18n
 from .. import shortcuts, stylepack
 from ..audio import DEFAULT_SR, AudioEngine, FFMPEG_NAME
-from ..core import clips, effects, notes, patterns, tempo
+from ..core import assist, clips, effects, notes, patterns, tempo
 from ..doc import Doc
 from ..exporter import (check_output_writable, compute_range, estimate_size_mb,
                         export_still)
@@ -48,6 +48,7 @@ from ..services.media import MediaSession
 from ..services.projects import ProjectStore
 from ..tasks import Task
 from ..updater import PAGE as RELEASES_PAGE
+from .assist_dialog import AssistDialog
 from .effect_batch import EffectBatchDialog
 from .inspector_dialog import InspectorDialog
 from .pattern_dialog import PatternDialog, save_range
@@ -349,6 +350,7 @@ class MainWindow(QMainWindow):
         m_tool.addAction(act("区间批量填充音符…", lambda: self.fill_range()))
         m_tool.addAction(act("批量添加特效…", self.batch_effects))
         m_tool.addAction(act("节奏模式库…", self.pattern_library))
+        m_tool.addAction(act("辅助制谱…", self.assist_chart))
         m_tool.addAction(act("谱面检查器…", self.inspect_chart))
         m_tool.addAction(act("Tap 测速…", self.tap_tempo_dialog))
         m_tool.addAction(act("自动检测 BPM…", self.auto_bpm))
@@ -528,6 +530,25 @@ class MainWindow(QMainWindow):
         path = save_range(self, self.doc)
         if path:
             self.statusBar().showMessage(i18n.trf('已保存节奏模式：{name}', name=path.stem), 3000)
+
+    def assist_chart(self) -> None:
+        self._pause_for_batch()
+        state, project = self.doc.state, self.doc.project
+        clip = self._target_audio_clip() or project.audio_clip_at(self.position_ms)
+        if state.has_range():
+            start, end = state.sel_t0, state.sel_t1
+        elif clip:
+            start, end = clip.offset_ms, clip.end_ms()
+        else:
+            start, end = 0., project.media_end_ms()
+        inputs = self.media.analysis_inputs(project, start, end)
+        if not inputs or self.media.restoring or self.media.mix_task:
+            self._info("辅助制谱…", "请在音频加载完毕后选择包含音频的区间。")
+            return
+        dialog = AssistDialog(self, inputs)
+        if dialog.exec() == QDialog.Accepted:
+            assist.commit(self.doc, dialog.notes, dialog.drifts)
+        dialog.deleteLater()
 
     def inspect_chart(self) -> None:
         self._pause_for_batch()

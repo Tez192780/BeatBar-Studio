@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF
 from ...i18n import tr, trf
@@ -10,6 +12,20 @@ from .constants import GUTTER, BPM_H, RULER_H, FX_H, NOTE_W, PLAYHEAD, SEL, LOOP
 
 
 class OverlayPainting:
+    def _draw_candidates(self, p, w):
+        p.save()
+        p.setBrush(QColor(108, 224, 199, 85))
+        p.setPen(QPen(QColor('#6ce0c7'), 1, Qt.DashLine))
+        first = bisect_left(self._candidates, self.doc.state.view_t0, key=lambda n: n.t)
+        for i in range(first, len(self._candidates)):
+            note = self._candidates[i]
+            x = self.ms_to_x(note.t)
+            if x > w + NOTE_W:
+                break
+            y = self.row_y(note.lane) + self._row_h() * .5
+            p.drawRoundedRect(QRectF(x - NOTE_W / 2, y - 7, NOTE_W, 14), 3, 3)
+        p.restore()
+
     def _draw_onsets(self, p, w):
         st = self.doc.state
         if not (st.snap_on and st.onset_snap and self._onsets) or self._mode == 'clip':

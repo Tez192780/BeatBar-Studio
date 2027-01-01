@@ -97,6 +97,7 @@ class TimelineWidget(
         self._paint_last = 0.0
         self._paint_anchor = 0.0
         self._onsets = []
+        self._candidates = []
         self._onset_hint = None
         self._paint_count = 0
         self._range_anchor = 0.0
@@ -127,6 +128,10 @@ class TimelineWidget(
         self._handle_brush = QBrush(QColor("#8ab4f8"))
 
     # ------------------------------------------------------------ 外部接口
+    def set_candidates(self, notes):
+        self._candidates = notes
+        self.update()
+
     def set_onsets(self, times):
         self._onsets = times
         self._onset_hint = None
@@ -222,6 +227,8 @@ class TimelineWidget(
         # 动态层
         self._draw_effect_cues(p, w)
         self._draw_notes(p, w)
+        if self._candidates:
+            self._draw_candidates(p, w)
         self._draw_clip_snap_guide(p, h)
         self._draw_range(p, w, h)
         self._draw_rubber(p)
