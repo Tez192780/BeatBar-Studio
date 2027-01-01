@@ -49,6 +49,7 @@ from ..services.projects import ProjectStore
 from ..tasks import Task
 from ..updater import PAGE as RELEASES_PAGE
 from .assist_dialog import AssistDialog
+from .difficulty_dialog import DifficultyDialog
 from .effect_batch import EffectBatchDialog
 from .inspector_dialog import InspectorDialog
 from .pattern_dialog import PatternDialog, save_range
@@ -446,6 +447,7 @@ class MainWindow(QMainWindow):
         self.panel_style.saveStyleRequested.connect(self.export_note_style_pack)
         self.panel_stats.changed.connect(self.on_visual_changed)
         self.panel_style.seekRequested.connect(self.seek)
+        self.panel_score.curveRequested.connect(self.difficulty_curve)
         self.panel_export.changed.connect(self._on_export_changed)
         self.panel_export.exportRequested.connect(self.export_dialog)
         self.panel_export.stillRequested.connect(self.export_still_dialog)
@@ -548,6 +550,15 @@ class MainWindow(QMainWindow):
         dialog = AssistDialog(self, inputs)
         if dialog.exec() == QDialog.Accepted:
             assist.commit(self.doc, dialog.notes, dialog.drifts)
+        dialog.deleteLater()
+
+    def difficulty_curve(self) -> None:
+        if not self.doc.project.chart.notes:
+            self._info("难度曲线…", "当前工程还没有音符。")
+            return
+        self._pause_for_batch()
+        dialog = DifficultyDialog(self)
+        dialog.exec()
         dialog.deleteLater()
 
     def inspect_chart(self) -> None:

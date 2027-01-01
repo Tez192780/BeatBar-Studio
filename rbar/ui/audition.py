@@ -7,8 +7,10 @@ from ..i18n import tr
 
 
 class AuditionButton(QPushButton):
-    def __init__(self, dialog, engine, volume, excerpt, error):
-        super().__init__(tr('试听'), dialog)
+    def __init__(self, dialog, engine, volume, excerpt, error, *, repeat=False):
+        super().__init__(tr('重复试听') if repeat else tr('试听'), dialog)
+        self.label = self.text()
+        self.repeat = repeat
         self.engine, self.volume = engine, volume
         self.excerpt, self.error = excerpt, error
         self.player = None
@@ -23,27 +25,34 @@ class AuditionButton(QPushButton):
             self.player = AudioEngine(self)
             self.player.set_volume(self.volume)
             self.player.set_metronome(True)
-            self.player.finished.connect(self.stop)
+            self.player.finished.connect(self._finished)
             self.player.error.connect(self.stop)
             self.player.error.connect(self.error)
         start, end, notes = self.excerpt()
         sr = self.engine.sr
-        frames = max(1, round(min(15000, end - start + 100) * sr / 1000))
+        duration = min(60000, end - start) if self.repeat else min(15000, end - start + 100)
+        frames = max(1, round(duration * sr / 1000))
         samples = np.zeros((frames, 2), dtype=np.float32)
         if self.engine.samples is not None:
             first = round(start * sr / 1000)
             audio = self.engine.samples[first:first + frames]
             samples[:len(audio)] = audio * .6
         self.player.begin_mix('audition', frames, sr, 0)
-        self.player.set_beats(sorted({n.t - start for n in notes if 0 <= n.t - start < 15000}))
+        self.player.set_beats(sorted({n.t - start for n in notes if 0 <= n.t - start < duration}))
         self.player.install_mix(samples)
         self.player.play(0)
         self.setText(tr('停止'))
 
+    def _finished(self):
+        if self.repeat and self.player:
+            self.player.play(0)
+        else:
+            self.stop()
+
     def stop(self):
         if self.player:
             self.player.stop()
-            self.setText(tr('试听'))
+            self.setText(self.label)
 
     def _shutdown(self):
         if self.player:

@@ -1489,6 +1489,17 @@ _TABLE: dict[str, tuple[str, str]] = {
     "停顿后重新起拍": ("休止後の再開", "Restart after pause"),
     "未发现明显漂移或长停顿。": ("明確なずれや長い休止はありません。", "No clear drift or long rests found."),
     "将添加 {n}/{total} 个候选音符，调整 {m} 个 BPM 区间。": ("候補 {n}/{total} 個を追加、BPM 区間 {m} 件を調整します。", "Add {n}/{total} candidates and adjust {m} BPM ranges."),
+    "难度曲线…": ("難易度曲線…", "Difficulty curve…"),
+    "重复试听": ("リピート試聴", "Repeat preview"),
+    "{time} · 密度 {raw:.2f} Hz · 有效强度 {rate:.2f} Hz": ("{time} · 密度 {raw:.2f} Hz · 実効強度 {rate:.2f} Hz", "{time} · Density {raw:.2f} Hz · Effective rate {rate:.2f} Hz"),
+    "青线：有效强度 · 热图：音符密度 · 橙条：连打 · 蓝条：休息": ("青緑線：実効強度 · ヒートマップ：密度 · 橙：連打 · 青：休憩", "Teal: effective rate · Heat map: note density · Orange: runs · Blue: rests"),
+    "对比工程…": ("譜面を比較…", "Compare chart…"),
+    "对比偏移": ("比較オフセット", "Offset"),
+    "下一处超标": ("次の超過箇所", "Next above target"),
+    "目标强度": ("目標強度", "Target rate"),
+    "峰值 {n} s · {hz:.2f} Hz": ("ピーク {n} s · {hz:.2f} Hz", "Peak {n} s · {hz:.2f} Hz"),
+    "{start} → {end} · 实际 {seconds:.2f} 秒": ("{start} → {end} · 実際 {seconds:.2f} 秒", "{start} → {end} · Actual span {seconds:.2f} s"),
+    "橙线：{name}": ("橙線：{name}", "Orange: {name}"),
     "恢复自动保存": ("自動保存から復元", "Restore autosave"),
 }
 

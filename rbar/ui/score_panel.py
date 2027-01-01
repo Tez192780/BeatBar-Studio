@@ -25,6 +25,7 @@ class ScorePanel(QWidget):
     """给当前工程或其他作品打分。"""
 
     changed = Signal()
+    curveRequested = Signal()
 
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
@@ -125,6 +126,9 @@ class ScorePanel(QWidget):
         self.btn_png = QPushButton(tr("导出 PNG"))
         row_out2.addWidget(self.btn_json)
         row_out2.addWidget(self.btn_png)
+        self.btn_curve = QPushButton(tr("难度曲线…"))
+        self.btn_curve.clicked.connect(self.curveRequested.emit)
+        row_out2.addWidget(self.btn_curve)
         row_out2.addStretch(1)
         v2.addLayout(row_out2)
 
@@ -175,6 +179,7 @@ class ScorePanel(QWidget):
             self.txt.setPlainText(tr("点「评分」给当前工程打分，或「导入文件…」评估其他作品。"))
 
     def _update_source_label(self) -> None:
+        self.btn_curve.setVisible(self.rb_project.isChecked())
         if self.rb_files.isChecked():
             if self._files:
                 names = ", ".join(os.path.basename(p) for p in self._files[:4])
