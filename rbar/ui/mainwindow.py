@@ -52,6 +52,7 @@ from .difficulty_dialog import DifficultyDialog
 from .effect_batch import EffectBatchDialog
 from .export_preview import ExportPreview, default_output
 from .inspector_dialog import InspectorDialog
+from .resource_dialog import ResourceDialog
 from .pattern_dialog import PatternDialog, save_range
 from .dialogs import BpmSegmentDialog, FillRangeDialog, TapTempoDialog
 from .panels import (ChartPanel, EffectPanel, ExportPanel, HistoryPanel,
@@ -262,6 +263,7 @@ class MainWindow(QMainWindow):
         for a in (a_save, a_saveas):
             m_file.addAction(a)
         m_file.addSeparator()
+        m_file.addAction(act("工程资源与打包…", self.manage_resources))
         m_file.addAction(a_export)
         m_file.addAction(a_still)
         m_file.addSeparator()
@@ -495,7 +497,7 @@ class MainWindow(QMainWindow):
         self.panel_effect.specSelected.connect(self.timeline.reveal_effect)
         self.panel_effect.createRequested.connect(
             lambda: self._create_effect_at(self.position_ms))
-        self.doc.audioNeedsReload.connect(self._rebuild_media)
+        self.doc.audioNeedsReload.connect(self._restore_history_media)
 
     # --------------------------------------------------------- 片段操作
     def _selected_clip(self):
@@ -1080,6 +1082,18 @@ class MainWindow(QMainWindow):
             self.timeline.zoom_to_fit()
             self._zoomed_once = True
 
+    def _restore_history_media(self):
+        # A saved undo step can bring back a source not present when the project opened.
+        project = self.doc.project
+        if any(c.path not in (self.media.films if c.kind == 'video' else self.media.sources)
+               and os.path.isfile(c.path) for c in project.clips):
+            self.pause()
+            self.media.reset()
+            self.media.restore(project, '', self.settings.ffmpeg)
+            if self.media.restoring:
+                return
+        self._rebuild_media()
+
     def _rebuild_media(self) -> None:
         """Publish clip geometry now; mix/peaks/PCM are prepared off the UI thread."""
         self.pause()
@@ -1634,6 +1648,15 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             i18n.trf("工程已就绪：{n} 段媒体 / {sec:.1f}s",
                      n=len(self.doc.project.clips), sec=self._video_len() / 1000.0), 6000)
+
+    def manage_resources(self):
+        if self._media_busy or self.media.restoring:
+            self.statusBar().showMessage(i18n.tr('正在准备媒体，请稍后播放'), 2000)
+            return
+        self._pause_for_batch()
+        dialog = ResourceDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def open_project(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
