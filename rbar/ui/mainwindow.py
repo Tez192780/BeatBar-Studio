@@ -43,6 +43,7 @@ from ..exporter import check_output_writable, compute_range, export_still
 from ..model import PROJECT_EXT, Note, Project
 from ..settings import AppSettings
 from ..services.export import ExportJob
+from ..services.render_queue import RenderQueue
 from ..services.media import MediaSession
 from ..services.projects import ProjectStore
 from ..tasks import Task
@@ -54,6 +55,7 @@ from .export_preview import ExportPreview, default_output
 from .inspector_dialog import InspectorDialog
 from .keyframe_dialog import AutomationDialog
 from .motion_dialog import MotionDialog
+from .queue_dialog import QueueDialog
 from .resource_dialog import ResourceDialog
 from .pattern_dialog import PatternDialog, save_range
 from .dialogs import BpmSegmentDialog, FillRangeDialog, TapTempoDialog
@@ -81,6 +83,9 @@ class MainWindow(QMainWindow):
         self._virtual_base = 0.0
         self._export_task: ExportJob | None = None
         self._previewing_export = False
+        self.render_queue = RenderQueue(self)
+        self.queue_dialog = None
+        self.render_queue.drained.connect(self._queue_summary)
         self.media = MediaSession(self)
         self._zoomed_once = False
         self.spec = None                 # 兼容旧测试：第一段音频的频谱
@@ -267,6 +272,7 @@ class MainWindow(QMainWindow):
         m_file.addSeparator()
         m_file.addAction(act("工程资源与打包…", self.manage_resources))
         m_file.addAction(a_export)
+        m_file.addAction(act("渲染队列…", self.show_queue))
         m_file.addAction(a_still)
         m_file.addSeparator()
         m_file.addAction(a_style_in)
@@ -1829,6 +1835,16 @@ class MainWindow(QMainWindow):
         return True
 
     # ================================================================ 导出
+    def show_queue(self):
+        if self.queue_dialog is None:
+            self.queue_dialog = QueueDialog(self)
+        self.queue_dialog.show()
+        self.queue_dialog.raise_()
+
+    def _queue_summary(self, done, failed, cancelled):
+        self.statusBar().showMessage(i18n.trf('队列结束：成功 {a} · 失败 {b} · 取消 {c}',
+                                              a=done, b=failed, c=cancelled), 15000)
+
     def export_dialog(self) -> None:
         if self._export_task is not None or self._previewing_export:
             return
@@ -1837,7 +1853,7 @@ class MainWindow(QMainWindow):
             return
         project = self.doc.project
         ex = project.export
-        composite = False
+        queued = composite = False
         if not self.silent:
             self._pause_for_batch()
             dialog = ExportPreview(self)
@@ -1845,7 +1861,7 @@ class MainWindow(QMainWindow):
             try:
                 if dialog.exec() != QDialog.Accepted:
                     return
-                ex, composite, tight = dialog.ex, dialog.composite, dialog.tight
+                ex, composite, tight, queued = dialog.ex, dialog.composite, dialog.tight, dialog.queued
             finally:
                 self._previewing_export = False
                 dialog.deleteLater()
@@ -1872,7 +1888,15 @@ class MainWindow(QMainWindow):
             if before != project.export.to_dict():
                 self.panel_export.refresh()
                 self._on_export_changed()
-        self._run_export(ex, composite)
+        if queued:
+            try:
+                self.render_queue.add(project, ex, composite, ff, self.engine.duration_ms)
+            except (OSError, ValueError) as exc:
+                self._warn('渲染队列…', str(exc))
+                return
+            self.statusBar().showMessage(i18n.tr('已加入后台渲染队列，可从文件菜单查看进度。'), 5000)
+        else:
+            self._run_export(ex, composite)
 
     def _run_export(self, ex, composite: bool) -> None:
         t0, t1 = compute_range(self.doc.project, self.engine.duration_ms)
@@ -2331,6 +2355,7 @@ class MainWindow(QMainWindow):
         if self._closed:
             return
         self._closed = True
+        self.render_queue.shutdown()
         self._timer.stop()
         self._cancel_project_tasks()
         self.refvideo.set_clips([])
@@ -2348,6 +2373,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         self.pause()
+        if self.render_queue.pending() and not self.silent and QMessageBox.question(
+                self, i18n.tr('渲染队列…'), i18n.tr('还有未完成的渲染任务，取消并退出吗？'),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            ev.ignore()
+            return
         if not self._confirm_discard():
             ev.ignore()
             return

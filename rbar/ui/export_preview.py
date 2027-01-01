@@ -311,6 +311,9 @@ class ExportPreview(QDialog):
         output.addWidget(browse)
         root.addLayout(output)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.queued = False
+        self.enqueue = buttons.addButton(tr('加入渲染队列'), QDialogButtonBox.ActionRole)
+        self.enqueue.clicked.connect(lambda: self._confirm(True))
         self.export = buttons.button(QDialogButtonBox.Ok)
         self.export.setText(tr('开始导出'))
         self.export.setDefault(True)
@@ -539,6 +542,9 @@ class ExportPreview(QDialog):
             self.path.setText(path)
 
     def accept(self):
+        self._confirm(False)
+
+    def _confirm(self, queued):
         self._pause()
         path = self.path.text().strip()
         ext = suffix(self.ex, self.composite)
@@ -549,6 +555,9 @@ class ExportPreview(QDialog):
             base, old = os.path.splitext(path)
             path = (base if old.lower() in ('.mp4', '.webm', '.mkv', '.mov') else path) + ext
             self.path.setText(path)
+        if self.editor.render_queue.conflict(path):
+            QMessageBox.warning(self, tr('导出视频'), tr('队列中已有相同输出路径，请更换文件名。'))
+            return
         if source_conflict(self.project, path):
             QMessageBox.warning(self, tr('导出视频'), tr('输出不能覆盖工程或源素材'))
             return
@@ -561,6 +570,7 @@ class ExportPreview(QDialog):
                                           QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return
+        self.queued = queued
         self.ex.output = path
         super().accept()
 

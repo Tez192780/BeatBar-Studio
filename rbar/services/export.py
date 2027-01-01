@@ -9,13 +9,18 @@ from ..model import Project, UndoStack
 from .tasks import Task
 
 
+def snapshot_project(project, settings=None):
+    # Mix buffers are replaced, never edited in place. Keep the current one alive for spectrum effects.
+    snap = copy.deepcopy(project, {id(project.undo_stack): UndoStack(), id(project.effect_audio): project.effect_audio})
+    if settings is not None:
+        snap.export = copy.copy(settings)
+    return snap
+
+
 class ExportJob(Task):
-    def __init__(self, project: Project, ffmpeg: str, duration_ms: float, parent=None, *, settings=None, composite=False):
-        # Mix buffers are replaced, never edited in place. Keep the current one alive for spectrum effects.
-        snapshot = copy.deepcopy(project, {id(project.undo_stack): UndoStack(),
-                                           id(project.effect_audio): project.effect_audio})
-        if settings is not None:
-            snapshot.export = copy.copy(settings)
+    def __init__(self, project: Project, ffmpeg: str, duration_ms: float, parent=None, *,
+                 settings=None, composite=False, prepared=False):
+        snapshot = project if prepared else snapshot_project(project, settings)
         stop = threading.Event()
 
         def encode():
