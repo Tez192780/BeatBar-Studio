@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Tez192780/BeatBar-Studio/releases/latest"><strong>下载 Windows x64 版</strong></a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#界面与工作区">界面切换</a> ·
   <a href="#导出格式">导出格式</a> ·
@@ -41,8 +42,6 @@
 2. **打点**　拖入音频或视频，按 `空格` 播放，跟着鼓点按 `F`。节奏规整的段落也可以先检测 BPM，再框选区间批量铺点。
 3. **调外观**　在「外观」里选菱形或哑铃判定点。双击特效轨添加特效，拖动色条右端调整时长，在下方实时预览。
 4. **导出**　按 `Ctrl+E` 进入[成品预览](#成品预览)，拖动 BeatBar，选「仅导出 BeatBar」或「合成视频」，确认路径后点「开始导出」。
-
-> **旧版提示**　若下载的是 v1.4.0 发布页上的 `RhythmBar-Studio-v1.4.0-win64.zip`，请启动 `节奏条工作室.exe`，并按[安装说明](#源码版与旧版安装)准备 FFmpeg 和 FFprobe。
 
 ## 界面与工作区
 
