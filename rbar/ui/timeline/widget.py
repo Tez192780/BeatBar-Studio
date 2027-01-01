@@ -61,6 +61,7 @@ class TimelineWidget(
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
         self.doc = doc
+        self.studio = False
         self.shortcuts = {}
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)

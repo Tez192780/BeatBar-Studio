@@ -71,6 +71,8 @@ class TimelineLayout:
         if self._spec_on():
             extra += AUDIO_SPEC_H
         avail = self.height() - BPM_H - RULER_H - extra
+        if self.studio:
+            return max(ROW_H, min(86., avail / n * .8))
         return max(ROW_H, min(54.0, avail / n * 0.45))
 
     def _rows_top(self) -> float:

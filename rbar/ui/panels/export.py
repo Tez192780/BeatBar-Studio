@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 from ...doc import Doc
@@ -49,14 +49,16 @@ class ExportPanel(QWidget):
         box0 = QGroupBox("快捷预设")
         v0 = QVBoxLayout(box0)
         v0.setSpacing(4)
-        grid = QHBoxLayout()
+        self.preset_buttons = []
+        grid = self.preset_grid = QGridLayout()
         grid.setSpacing(4)
         for name, w, h, fps in self.PRESETS:
             b = QPushButton(name)
             b.setToolTip(trf("{w}×{h} @ {fps}fps", w=w, h=h, fps=fps))
             b.clicked.connect(
                 lambda _=False, a=w, c=h, f=fps: self._apply_preset(a, c, f))
-            grid.addWidget(b)
+            grid.addWidget(b, 0, len(self.preset_buttons))
+            self.preset_buttons.append(b)
         v0.addLayout(grid)
         tip0 = QLabel(tr("点一下就套用尺寸与帧率；帧率越高文件越大，卡点条一般 60fps 足够顺。"))
         tip0.setWordWrap(True)
@@ -166,7 +168,7 @@ class ExportPanel(QWidget):
         f4.addRow("", self.chk_open)
         root.addWidget(box4)
 
-        row = QHBoxLayout()
+        row = self.output_buttons = QHBoxLayout()
         self.btn_export = QPushButton(tr("导出视频"))
         self.btn_export.setMinimumHeight(34)
         self.btn_export.clicked.connect(self.exportRequested.emit)
@@ -197,6 +199,13 @@ class ExportPanel(QWidget):
         self.refresh()
 
     # ------------------------------------------------------------- 预设
+    def set_studio(self, studio):
+        cols = 2 if studio else len(self.preset_buttons)
+        for i, button in enumerate(self.preset_buttons):
+            self.preset_grid.removeWidget(button)
+            self.preset_grid.addWidget(button, i // cols, i % cols)
+        self.output_buttons.setDirection(QHBoxLayout.TopToBottom if studio else QHBoxLayout.LeftToRight)
+
     def _apply_preset(self, w: int, h: int, fps: int) -> None:
         if self._loading:
             return

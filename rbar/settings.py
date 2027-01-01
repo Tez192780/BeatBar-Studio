@@ -93,6 +93,9 @@ class AppSettings:
         self.show_safe = True
         self.last_dir = os.path.expanduser("~")
         self.recent: list[str] = []
+        # An absent preference (including upgrades) always starts in Studio.
+        self.interface = 'studio'
+        self.layouts = {}
 
         # 自定义快捷键：{命令 id: 按键字符串}，只存与默认值不同的项。
         self.shortcuts: dict[str, str] = {}
@@ -125,6 +128,11 @@ class AppSettings:
         except (OSError, ValueError, TypeError) as exc:
             self._report_error(exc, path)
             return
+        if d.get('interface') in ('studio', 'classic'):
+            self.interface = d['interface']
+        if isinstance(d.get('layouts'), dict):
+            self.layouts = {k: v for k, v in d['layouts'].items()
+                            if k in ('studio', 'classic') and isinstance(v, dict)}
         if "ffmpeg" in d:
             self.ffmpeg = str(d.get("ffmpeg") or "")
         if "latency_ms" in d:
@@ -171,6 +179,8 @@ class AppSettings:
             "latency_ms": self.latency_ms,
             "tap_min_ms": self.tap_min_ms,
             "language": self.language,
+            "interface": self.interface,
+            "layouts": self.layouts,
             "check_updates": bool(self.check_updates),
             "last_update_check": float(self.update_last_success),
             "update_last_success": float(self.update_last_success),

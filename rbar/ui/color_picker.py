@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QElapsedTimer, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence
+from PySide6.QtCore import QRectF, QElapsedTimer, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QDialog, QDoubleSpinBox, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox,
@@ -15,10 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from ..i18n import tr
-from ..rendering.colors import MAX_STOPS, PREFIX, Paint, hex_color, parse_paint
+from ..rendering.colors import MAX_STOPS, PREFIX, Paint, hex_color, paint_brush, parse_paint
 from ..settings import _config_dir
 from ..storage import write_json
-from .color_controls import ColorField, StopBar, Swatch
+from .color_controls import ColorField, StopBar, Swatch, checker
 
 
 BASICS = ('#ffffff', '#141a20', '#ff506e', '#ffaf35', '#ffe569', '#5aeda3', '#38d4ee', '#598aff', '#bb88ff')
@@ -92,9 +92,33 @@ class ColorButton(Swatch):
 
     def __init__(self, color: str = '#ffffff', parent=None):
         super().__init__(color, parent)
+        self.detailed = False
         self.setFixedSize(76, 24)
         self.clicked.connect(self._pick)
         self.setColor(color)
+
+    def set_detailed(self, on):
+        self.detailed = on
+        self.setFixedSize(*((112, 28) if on else (76, 24)))
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.detailed:
+            return super().paintEvent(event)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QColor('#68d5ce' if self.underMouse() or self.hasFocus() else '#364353'))
+            p.setBrush(QColor('#141a22'))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+            rect = QRectF(7, 6, 20, 16)
+            checker(p, rect)
+            p.fillRect(rect, paint_brush(self.value, rect, self.time_ms))
+            p.setPen(QColor('#dce5ef' if self.isEnabled() else '#7a8793'))
+            font = p.font()
+            font.setPixelSize(12)
+            p.setFont(font)
+            label = p.fontMetrics().elidedText(_label(self.value), Qt.ElideRight, self.width() - 37)
+            p.drawText(self.rect().adjusted(33, 0, -3, 0), Qt.AlignLeft | Qt.AlignVCenter, label)
 
     def color(self) -> str:
         return self.value

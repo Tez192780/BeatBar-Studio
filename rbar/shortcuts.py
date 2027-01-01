@@ -50,6 +50,7 @@ ACTION_COMMANDS: list[tuple[str, str, str]] = [
     ("a_zin",        "放大",                  "Ctrl+="),
     ("a_zout",       "缩小",                  "Ctrl+-"),
     ("a_quit",       "退出",                  ""),
+    ("a_fullscreen", "全屏预览",               "F11"),
     ("a_fit",        "缩放适应",              "Ctrl+0"),
     ("a_check",      "检查更新",              "Ctrl+U"),
 ]

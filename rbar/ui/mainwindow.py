@@ -65,6 +65,7 @@ from .panels import (ChartPanel, EffectPanel, ExportPanel, HistoryPanel,
 from .score_panel import ScorePanel
 from .preview import PreviewWidget, RefFrameWidget, SpectrumWidget
 from .timeline import TimelineWidget, fmt_time
+from .workspace import Workspace
 
 AUDIO_EXT = (".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".aif")
 VIDEO_EXT = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".flv", ".wmv", ".m4v", ".ts", ".mpg", ".mpeg")
@@ -110,6 +111,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_actions()
         self._wire()
+        self.workspace = Workspace(self)
         qapp = QApplication.instance()
         if qapp is not None:
             qapp.installEventFilter(self)      # Ctrl 按住临时切放置模式
@@ -122,6 +124,7 @@ class MainWindow(QMainWindow):
         self.settings_changed()
         self.refresh_all()
         i18n.translate_tree(self)          # 按当前语言刷新整套界面
+        self.workspace.initialize()
         self.statusBar().showMessage(i18n.tr("就绪：拖入音频 → 打点 → 导出视频"), 8000)
         # 隔离测试不自动访问网络，也不改变用户的更新偏好。
         if not os.environ.get("RBAR_CONFIG_DIR"):
@@ -157,7 +160,12 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 1)
         split.setSizes([740, 200])
         self.split = split
-        self.setCentralWidget(split)
+        center = QWidget()
+        self.center_layout = QVBoxLayout(center)
+        self.center_layout.setContentsMargins(0, 0, 0, 0)
+        self.center_layout.setSpacing(0)
+        self.center_layout.addWidget(split)
+        self.setCentralWidget(center)
         self.preview.setMinimumHeight(104)
         self.preview.setMaximumHeight(150)
 
@@ -190,7 +198,12 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.panel_history, "历史")
         tabs.addTab(self.panel_settings, "设置")
         dock2 = QDockWidget("工程设置", self)
-        dock2.setWidget(tabs)
+        inspector = QWidget()
+        self.inspector_layout = QVBoxLayout(inspector)
+        self.inspector_layout.setSpacing(0)
+        self.inspector_layout.setContentsMargins(0, 0, 0, 0)
+        self.inspector_layout.addWidget(tabs)
+        dock2.setWidget(inspector)
         dock2.setMinimumWidth(330)
         self.addDockWidget(Qt.RightDockWidgetArea, dock2)
         self.dock_settings = dock2
@@ -318,7 +331,7 @@ class MainWindow(QMainWindow):
         for a in (self.a_selall, self.a_copy, self.a_paste, a_dup, a_quant, a_mirror, a_del):
             m_edit.addAction(a)
 
-        m_view = self.menuBar().addMenu("视图")
+        m_view = self.menu_view = self.menuBar().addMenu("视图")
         a_fit = act("缩放适应", self.timeline.zoom_to_fit)
         a_zin = act("放大", lambda: self.timeline.zoom_at(self.timeline.width() / 2, 1.25))
         a_zout = act("缩小", lambda: self.timeline.zoom_at(self.timeline.width() / 2, 1 / 1.25))
@@ -371,7 +384,7 @@ class MainWindow(QMainWindow):
         m_tool.addAction(act("自动检测 BPM…", self.auto_bpm))
         m_tool.addAction(act("在当前时间插入 BPM 段…", lambda: self.add_bpm_segment_at(self.position_ms)))
 
-        m_help = self.menuBar().addMenu("帮助")
+        m_help = self.menu_help = self.menuBar().addMenu("帮助")
         m_help.addAction(act("快捷键与用法", self.show_help))
         m_help.addAction(act("打开日志文件", self.open_log_file,
                              tip="排查崩溃/启动失败时用；日志在系统临时目录"))
@@ -460,6 +473,7 @@ class MainWindow(QMainWindow):
         self.panel_style.changed.connect(self.on_visual_changed)
         self.panel_style.saveStyleRequested.connect(self.export_note_style_pack)
         self.panel_style.motionRequested.connect(self.edit_motion)
+        self.panel_style.automationRequested.connect(self.edit_automation)
         self.panel_stats.changed.connect(self.on_visual_changed)
         self.panel_style.seekRequested.connect(self.seek)
         self.panel_score.curveRequested.connect(self.difficulty_curve)
@@ -715,7 +729,7 @@ class MainWindow(QMainWindow):
         self.a_safe.setChecked(self.settings.show_safe)
         self.btn_follow.setChecked(st.follow)
         self.set_tool(st.tool)
-        self.spectrum.setVisible(self.a_live.isChecked())
+        self._toggle_live(self.a_live.isChecked())
 
     def _update_counts(self) -> None:
         n = len(self.doc.project.chart)
@@ -887,6 +901,7 @@ class MainWindow(QMainWindow):
         self.timeline.invalidate()
         self._on_play_state(self.engine.playing or self._virtual_active)
         self.refresh_all()
+        self.workspace.retranslate()
         self.timeline.update()
         self.preview.update()
         self.refvideo.update()             # 这两个是自绘控件，不会走 translate_tree
@@ -963,7 +978,7 @@ class MainWindow(QMainWindow):
         self.timeline.update()
 
     def _toggle_live(self, on: bool) -> None:
-        self.spectrum.setVisible(bool(on))
+        self.spectrum.setVisible(bool(on) and (not self.timeline.studio or self.spectrum.samples is not None))
 
     def _update_spec_state(self) -> None:
         on = self.a_spec.isChecked()
@@ -971,7 +986,7 @@ class MainWindow(QMainWindow):
             self.timeline.set_spectrograms(self._clip_specs)
         if on and not self._clip_specs and self.doc.project.audio_clips:
             self.start_spectrogram()
-        self.spectrum.setVisible(self.a_live.isChecked())
+        self._toggle_live(self.a_live.isChecked())
 
     # ============================================================== 频谱
     def start_spectrogram(self) -> None:
@@ -1139,6 +1154,7 @@ class MainWindow(QMainWindow):
         project.effect_audio = None
         self.panel_effect.sync()
         self.spectrum.set_audio(None, sr)
+        self._toggle_live(self.a_live.isChecked())
         self._refresh_video()
 
     def _refresh_video(self):
@@ -1169,6 +1185,7 @@ class MainWindow(QMainWindow):
         self.preview.update()
         self.timeline.set_audio(peaks, self.engine.duration_ms)
         self.spectrum.set_audio(mix, self.engine.sr)
+        self._toggle_live(self.a_live.isChecked())
         self.timeline.set_clips(self.media.clip_items(self.doc.project))
         if mix is not None and self.a_spec.isChecked():
             self.start_spectrogram()
@@ -1229,6 +1246,8 @@ class MainWindow(QMainWindow):
                 b = tm.beat(src)
                 self.lbl_beat.setText(i18n.trf("拍 {b:.2f}（第 {n} 拍）", b=b, n=int(b // 1) + 1))
                 self.lbl_bpm.setText(f"{tm.bpm_at(src):g} BPM")
+            if self.timeline.studio:
+                self.workspace.update_time(self.lbl_pos.text(), self.lbl_bpm.text())
             dur = self.engine.duration_ms
             if dur > 0 and not self._dragging_pos:
                 self.slider_pos.blockSignals(True)
@@ -2233,6 +2252,8 @@ class MainWindow(QMainWindow):
             spec = mapping.get(cid, "")
             a.setShortcut(QKeySequence(spec) if spec else QKeySequence())
             a.setShortcutContext(Qt.WindowShortcut)
+        if hasattr(self, "workspace"):
+            self.workspace.retranslate()
 
     def _run_shortcut(self, cid: str, ev=None) -> bool:
         """执行 KEY_COMMANDS 里的命令；未知命令返回 False。"""
@@ -2392,6 +2413,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             ev.ignore()
             return
+        self.workspace.remember()
         self.settings.save()
         self.shutdown()
         ev.accept()

@@ -237,10 +237,15 @@ class TrackPainting:
         t0, t1 = self.x_to_ms(max(GUTTER, gx0)), self.x_to_ms(gx1)
         top = BPM_H + RULER_H
         div = max(1.0, st.snap_divisor or 1.0)
+        if self.studio:
+            # Drawing density is independent of snap resolution.
+            h = min(h, self._media_bottom())
         if not self.doc.project.audio_clips:
             tm = self.doc.project.chart.timemap
             p.setPen(QPen(GRID_SUB, 1))
             for t in tm.grid_lines(t0, t1, div, limit=3000):
+                if self.studio and tm.ms_per_beat_at(t) * st.px_per_ms / div < 8:
+                    continue
                 x = self.ms_to_x(t)
                 if x >= GUTTER:
                     p.drawLine(QPointF(x, top), QPointF(x, h))
@@ -250,10 +255,12 @@ class TrackPainting:
                 if x < GUTTER:
                     continue
                 b = tm.beat(t)
+                if self.studio and tm.ms_per_beat_at(t) * st.px_per_ms < 8 and round(b) % 4:
+                    continue
                 is_bar = abs(b - round(b / 4.0) * 4.0) < 1e-6
                 p.setPen(QPen(GRID_BAR if is_bar else GRID, 1))
                 p.drawLine(QPointF(x, top), QPointF(x, h))
-                if is_bar:
+                if is_bar and (not self.studio or tm.ms_per_beat_at(t) * st.px_per_ms >= 8):
                     p.setPen(QColor("#5c6672"))
                     p.drawText(QPointF(x + 3, top + 11),
                                str(int(round(b / 4.0)) + 1))
@@ -271,9 +278,11 @@ class TrackPainting:
             beat_px = max(1e-6, respace * st.px_per_ms)
             clip_l = self.ms_to_x(clip.offset_ms)
             clip_r = self.ms_to_x(clip.end_ms())
-            if beat_px / div >= 7.0:
+            if self.studio or beat_px / div >= 7.0:
                 p.setPen(QPen(GRID_SUB, 1))
                 for src in tm.grid_lines(s0, s1, div, limit=3000):
+                    if self.studio and tm.ms_per_beat_at(src) * st.px_per_ms / div < 8:
+                        continue
                     t = clip.source_to_timeline(src)
                     x = self.ms_to_x(t)
                     if x >= max(GUTTER, clip_l) and x <= clip_r:
@@ -285,10 +294,12 @@ class TrackPainting:
                 if x < max(GUTTER, clip_l) or x > clip_r:
                     continue
                 b = tm.beat(src)
+                if self.studio and tm.ms_per_beat_at(src) * st.px_per_ms < 8 and round(b) % 4:
+                    continue
                 is_bar = abs(b - round(b / 4.0) * 4.0) < 1e-6
                 p.setPen(QPen(GRID_BAR if is_bar else GRID, 1))
                 p.drawLine(QPointF(x, top), QPointF(x, h))
-                if is_bar:
+                if is_bar and (not self.studio or tm.ms_per_beat_at(src) * st.px_per_ms >= 8):
                     p.setPen(QColor("#5c6672"))
                     p.drawText(QPointF(x + 3, top + 11),
                                str(int(round(b / 4.0)) + 1))

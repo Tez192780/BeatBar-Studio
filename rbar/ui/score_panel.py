@@ -45,7 +45,7 @@ class ScorePanel(QWidget):
         # ------------------------------------------------------------ 数据来源
         box1 = QGroupBox(tr("数据来源"))
         v1 = QVBoxLayout(box1)
-        row_src = QHBoxLayout()
+        row_src = self.source_layout = QHBoxLayout()
         self.rb_project = QRadioButton(tr("当前工程（无需保存）"))
         self.rb_files = QRadioButton(tr("导入文件（.rbarproj / .csv）"))
         self.rb_project.setChecked(True)
@@ -121,7 +121,7 @@ class ScorePanel(QWidget):
         row_out.addWidget(self.btn_save)
         row_out.addStretch(1)
         v2.addLayout(row_out)
-        row_out2 = QHBoxLayout()
+        row_out2 = self.export_layout = QHBoxLayout()
         self.btn_json = QPushButton(tr("导出 JSON"))
         self.btn_png = QPushButton(tr("导出 PNG"))
         row_out2.addWidget(self.btn_json)
@@ -163,6 +163,10 @@ class ScorePanel(QWidget):
         self.refresh()
 
     # ------------------------------------------------------------- 语言
+    def set_studio(self, studio):
+        for layout in (self.source_layout, self.export_layout):
+            layout.setDirection(QHBoxLayout.TopToBottom if studio else QHBoxLayout.LeftToRight)
+
     def _lang(self) -> str:
         lg = current_language()
         return lg if lg in si18n.T else "zh"

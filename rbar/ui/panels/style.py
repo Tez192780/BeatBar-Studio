@@ -8,13 +8,14 @@ import os
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget, QMessageBox,
+    QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget, QMessageBox, QSizePolicy,
 )
 from ...doc import Doc
 from ...i18n import tr, trf
 from ... import segments as segments_io
 from ...theme import PRESETS, SHAPE_LABELS, SHAPES, JudgeSegment, apply_preset
 from ..dialogs import choose_skin_image
+from ..sections import AppearanceSections, SummaryButton
 from ..widgets import FloatSlider, ColorButton, _skin_label, _scroll, _row
 
 
@@ -23,11 +24,14 @@ class StylePanel(QWidget):
     seekRequested = Signal(float)
     saveStyleRequested = Signal()
     motionRequested = Signal()
+    automationRequested = Signal()
 
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
         self.doc = doc
+        self.setObjectName("appearance")
         self._loading = False
+        self.sections = None
         inner = QWidget()
         root = QVBoxLayout(inner)
         root.setContentsMargins(8, 8, 8, 8)
@@ -38,12 +42,12 @@ class StylePanel(QWidget):
         self.cb_preset = QComboBox()
         self.cb_preset.addItem("选择预设…")
         for name in PRESETS:
-            self.cb_preset.addItem(name)
+            self.cb_preset.addItem(name, name)
         self.cb_preset.currentIndexChanged.connect(self._apply_preset)
         fp.addWidget(self.cb_preset)
         root.addWidget(boxp)
 
-        self.btn_motion = QPushButton(tr("音符运动路径…"))
+        self.btn_motion = SummaryButton(tr("音符运动路径…"))
         self.btn_motion.clicked.connect(self.motionRequested.emit)
         root.addWidget(self.btn_motion)
 
@@ -381,7 +385,7 @@ class StylePanel(QWidget):
         rowb.addWidget(self.b_seg_split)
         rowb.addWidget(self.b_seg_del)
         v2d.addLayout(rowb)
-        rowb2 = QHBoxLayout()
+        rowb2 = self.segment_actions = QHBoxLayout()
         self.b_seg_save = QPushButton("当前外观 → 选中段")
         self.b_seg_load = QPushButton("选中段 → 面板")
         self.b_seg_save.setToolTip("把下面这些判定区参数复制进选中的段落")
@@ -454,6 +458,11 @@ class StylePanel(QWidget):
         f3.addRow("描边色", self.btn_goutline)
         f3.addRow("描边宽度", self.sl_goow)
         root.addWidget(box3)
+        self.btn_automation = SummaryButton(tr('全局参数自动化…'))
+        self.btn_automation.clicked.connect(self.automationRequested.emit)
+        self.btn_automation.hide()
+        root.addWidget(self.btn_automation)
+        self.sections = AppearanceSections(self, root, boxp, box2, box1, box2c, box3)
         root.addStretch(1)
 
         lay = QVBoxLayout(self)
@@ -473,9 +482,20 @@ class StylePanel(QWidget):
         btn_save_style = QPushButton("保存音符与判定样式包…")
         btn_save_style.setToolTip("保存音符种类和判定点设置，稍后从文件菜单导入。")
         btn_save_style.clicked.connect(self.saveStyleRequested.emit)
-        lay.addWidget(_scroll(inner))
+        self.scroll = _scroll(inner)
+        lay.addWidget(self.scroll)
         lay.addWidget(btn_save_style)
         self.refresh()
+
+    def set_studio(self, studio):
+        self.sections.switch(studio)
+        self.btn_motion.setSizePolicy(QSizePolicy.Ignored if studio else QSizePolicy.Minimum, QSizePolicy.Fixed)
+        self.btn_automation.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.segment_actions.setDirection(QHBoxLayout.TopToBottom if studio else QHBoxLayout.LeftToRight)
+        if not studio:
+            self.list_seg.show()
+            self.btn_motion.set_caption(tr('音符运动路径…'))
+        self.scroll.verticalScrollBar().setValue(0)
 
     def refresh(self) -> None:
         self._loading = True
@@ -589,11 +609,12 @@ class StylePanel(QWidget):
         self.sl_gfade.setValue(gs.fade_s)
         self.sl_goow.setValue(getattr(gs, "outline_w", 1.0))
         self._loading = False
+        self.sections.refresh()
 
     def _apply_preset(self, idx: int) -> None:
         if self._loading or idx <= 0:
             return
-        apply_preset(self.doc.project.theme, self.cb_preset.itemText(idx))
+        apply_preset(self.doc.project.theme, self.cb_preset.itemData(idx))
         self.refresh()
         self.doc.touch("应用预设")
         self.changed.emit()
@@ -796,7 +817,8 @@ class StylePanel(QWidget):
             fw.setVisible(vis)
         box_db = getattr(self, "box_db", None)
         if box_db is not None:
-            box_db.setVisible(show_all or not is_diamond)
+            expanded = not self.sections or not self.sections.studio or self.sections.headers[0].isChecked()
+            box_db.setVisible(expanded and (show_all or not is_diamond))
 
     def _apply_db_outline(self) -> None:
         if self.chk_dboutline_auto.isChecked():

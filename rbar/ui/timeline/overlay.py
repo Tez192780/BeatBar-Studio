@@ -171,7 +171,8 @@ class OverlayPainting:
                 p.setPen(Qt.NoPen)
                 p.setBrush(br_bar)
                 p.drawRoundedRect(QRectF(x, y - 5.0, max(2.0, x2 - x), 10.0), 4.0, 4.0)
-            rect = QRectF(x - NH, y - 7.0, NOTE_W, 14.0)
+            half_h = 9 if self.studio else 7
+            rect = QRectF(x - NH, y - half_h, NOTE_W, 2 * half_h)
             p.setPen(pen_out)
             p.setBrush(br_fill)
             p.drawRoundedRect(rect, 3.0, 3.0)      # 一次调用同时画填充与描边

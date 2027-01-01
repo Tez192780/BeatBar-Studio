@@ -18,6 +18,7 @@ class PreviewWidget(QWidget):
     """所见即所得的节奏条预览；拖动可擦洗时间。"""
 
     seekRequested = Signal(float)
+    fullscreenRequested = Signal()
 
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
@@ -120,6 +121,10 @@ class PreviewWidget(QWidget):
         del self._paint_times[:-30]
 
     # 拖动预览条 = 擦洗
+    def mouseDoubleClickEvent(self, ev):  # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self.fullscreenRequested.emit()
+
     def mousePressEvent(self, ev) -> None:  # noqa: N802
         self._scrub(ev)
 

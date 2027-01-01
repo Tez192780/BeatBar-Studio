@@ -28,6 +28,7 @@ class ChartPanel(QWidget):
     def __init__(self, doc: Doc, parent=None):
         super().__init__(parent)
         self.doc = doc
+        self.studio = False
         self._loading = False
         inner = QWidget()
         root = QVBoxLayout(inner)
@@ -49,7 +50,7 @@ class ChartPanel(QWidget):
         self.table.setMaximumHeight(190)
         self.table.itemChanged.connect(self._on_cell)
         v.addWidget(self.table)
-        btns = QHBoxLayout()
+        btns = self.bpm_actions = QHBoxLayout()
         b_add = QPushButton("在当前时间切分音视频")
         b_add.setToolTip("在当前时间把选中的视频/音频片段切成两段（链接片段一起切）")
         b_del = QPushButton("删除段")
@@ -175,6 +176,18 @@ class ChartPanel(QWidget):
         lay.addWidget(sa)
         self.refresh()
 
+    def set_studio(self, studio):
+        self.studio = studio
+        self.bpm_actions.setDirection(QHBoxLayout.TopToBottom if studio else QHBoxLayout.LeftToRight)
+        self._compact_bpm()
+
+    def _compact_bpm(self):
+        visible = not self.studio or self.table.isEnabled()
+        for widget in (self.table, self.b_del, self.b_reset, self.b_tap, self.b_auto):
+            widget.setVisible(visible)
+        self.b_add.setVisible(visible or self.b_add.isEnabled())
+        self.table.setMaximumHeight(min(155, 32 + 32 * max(1, self.table.rowCount())) if self.studio else 190)
+
     def _btn_offset_from_playhead(self) -> QWidget:
         b = QPushButton("取当前时间")
         b.setFixedWidth(88)
@@ -238,6 +251,7 @@ class ChartPanel(QWidget):
                 b.setEnabled(True)
         rs = self.doc.project.render
         self.sp_offset_and_render(rs)
+        self._compact_bpm()
         self._loading = False
 
     def sp_offset_and_render(self, rs) -> None:

@@ -6,9 +6,12 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget,
 )
 from ...doc import Doc
+from ...i18n import tr
+from ...rendering.primitives import shape_path
+from ..sections import ExtraFields
 from ...theme import SHAPE_LABELS, SHAPES, NoteStyle
 from ...rendering.colors import paint_brush
 from ..dialogs import choose_skin_image
@@ -25,14 +28,17 @@ class NoteTypePanel(QWidget):
         super().__init__(parent)
         self.doc = doc
         self._loading = False
+        self.studio = False
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
 
-        root.addWidget(QLabel("音符类型"))
+        self.title = QLabel("音符类型")
+        root.addWidget(self.title)
         self.list = QListWidget()
         self.list.setDragDropMode(QAbstractItemView.InternalMove)
         self.list.setMaximumHeight(160)
+        self.list.customContextMenuRequested.connect(self._context)
         self.list.currentRowChanged.connect(self._on_row)
         self.list.model().rowsMoved.connect(self._on_rows_moved)
         root.addWidget(self.list)
@@ -96,22 +102,54 @@ class NoteTypePanel(QWidget):
         form.addRow("命中反馈", self.cb_feedback)
         form.addRow("图像皮肤", _row(self.btn_img, self.btn_img_clear))
         form.addRow("", self.lbl_img)
+        self.extra = ExtraFields(form, {self.ed_name, self.cb_shape, self.btn_color, self.btn_outline,
+                                        self.sl_size, self.sl_glow}, '反馈与皮肤')
         root.addWidget(box)
 
         tip = QLabel("提示：在时间轴上单击=加点，拖拽=移动，\n拖尾部=长条，右键=更多操作。")
         tip.setStyleSheet("color:#8b949e;")
+        self.tip = tip
         root.addWidget(tip)
         root.addStretch(1)
         self.refresh()
+
+    def set_studio(self, studio):
+        self.studio = studio
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu if studio else Qt.DefaultContextMenu)
+        self.extra.switch(studio)
+        self.title.setVisible(not studio)
+        self.tip.setVisible(not studio)
+        for field in (self.sl_size, self.sl_glow, self.sl_ow):
+            field.slider.setVisible(not studio)
+        self.cb_feedback.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon
+                                             if studio else QComboBox.AdjustToContentsOnFirstShow)
+        self.extra.header.refresh()
+        self.refresh()
+
+    def _context(self, pos):
+        item = self.list.itemAt(pos)
+        if not item:
+            return
+        self.list.setCurrentItem(item)
+        menu = QMenu(self)
+        menu.addAction(tr('重命名'), self._rename)
+        menu.addAction(tr('复制'), self.dup_type)
+        menu.addAction(tr('删除'), self.del_type).setEnabled(self.list.count() > 1)
+        menu.exec(self.list.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def _rename(self):
+        self.ed_name.setFocus()
+        self.ed_name.selectAll()
 
     # ---------------------------------------------------------------- 数据
     def refresh(self) -> None:
         self._loading = True
         rows = self.doc.project.theme.active_rows()
         self.list.clear()
-        for key in rows:
+        for row, key in enumerate(rows):
             st = self.doc.project.theme.style(key)
-            item = QListWidgetItem(self._chip(st.color, st.image), st.name)
+            item = QListWidgetItem(self._chip(st.color, st.image, st.shape), self._item_text(row, st.name))
             item.setData(Qt.UserRole, key)
             self.list.addItem(item)
         idx = max(0, min(len(rows) - 1, self.doc.state.current_lane))
@@ -119,7 +157,10 @@ class NoteTypePanel(QWidget):
         self._loading = False
         self._load_style()
 
-    def _chip(self, color: str, image: str = "") -> QIcon:
+    def _item_text(self, row, name):
+        return f'{row + 1}    {name}' if self.studio and row < 9 else name
+
+    def _chip(self, color: str, image: str = "", shape='square') -> QIcon:
         pm = QPixmap(16, 16)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
@@ -149,7 +190,10 @@ class NoteTypePanel(QWidget):
         if not drawn:
             p.setBrush(paint_brush(color, QRectF(1, 1, 14, 14)))
             p.setPen(QColor("#0b0d10"))
-            p.drawRoundedRect(1, 1, 14, 14, 3, 3)
+            if self.studio:
+                p.drawPath(shape_path(8, 8, 7.5, shape))
+            else:
+                p.drawRoundedRect(1, 1, 14, 14, 3, 3)
         p.end()
         return QIcon(pm)
 
@@ -194,6 +238,9 @@ class NoteTypePanel(QWidget):
             if n.type in order:
                 n.lane = order.index(n.type)
         self.doc.commit_external("调整行顺序", before)
+        if self.studio:
+            for i, key in enumerate(order):
+                self.list.item(i).setText(self._item_text(i, self.doc.project.theme.style(key).name))
         self.orderChanged.emit()
 
     # ---------------------------------------------------------------- 编辑
@@ -214,8 +261,8 @@ class NoteTypePanel(QWidget):
         if it is None:
             return
         self._loading = True
-        it.setText(st.name)
-        it.setIcon(self._chip(st.color, st.image))
+        it.setText(self._item_text(self.list.currentRow(), st.name))
+        it.setIcon(self._chip(st.color, st.image, st.shape))
         self._loading = False
 
     def _apply_name(self) -> None:
